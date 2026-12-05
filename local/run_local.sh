@@ -56,9 +56,15 @@ STATUS=$?
 cat "$OUT" >> "$LOG"
 say "finished with exit code $STATUS"
 
-# 6. Tell the phone what happened (only when something did).
-SUMMARY="$(grep -E '🎉|⚠️|❌|✅' "$OUT" | head -12)"
-[ $STATUS -ne 0 ] && SUMMARY="Bot run failed (exit $STATUS). Log: $LOG"$'\n'"$(tail -3 "$OUT")"
-[ -n "$SUMMARY" ] && /usr/bin/python3 local/notify.py "$SUMMARY" >> "$LOG" 2>&1
+# 6. Tell the phone what happened (only when something did). Counted from the
+#    log, because the template skips its summary banner when any question fails.
+POSTED=$(grep -c "Posted prediction on question" "$OUT")
+FAILED=$(grep -o "Error while processing question url: '[^']*'" "$OUT" | sort -u | sed "s/.*url: '//; s/'$//")
+NFAILED=$(printf "%s" "$FAILED" | grep -c . )
+SUMMARY=""
+[ "$POSTED" -gt 0 ] && SUMMARY="Posted $POSTED forecast(s) [$MODE]."
+[ "$NFAILED" -gt 0 ] && SUMMARY="$SUMMARY $NFAILED question(s) failed: $(echo $FAILED)"
+[ -z "$SUMMARY" ] && [ $STATUS -ne 0 ] && SUMMARY="Bot run failed (exit $STATUS). See ~/Library/Logs/ember/metaculus-bot.log"
+[ -n "$SUMMARY" ] && /usr/bin/python3 local/notify.py "${SUMMARY:0:1500}" >> "$LOG" 2>&1
 rm -f "$OUT"
 exit $STATUS

@@ -14,7 +14,7 @@ NTFY = "http://127.0.0.1:31345"
 
 
 def main() -> None:
-    text = " ".join(sys.argv[1:]).strip()
+    text = " ".join(sys.argv[1:]).strip()[:1500]  # ntfy refuses very long messages
     if not text:
         return
     try:

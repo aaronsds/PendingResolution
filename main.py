@@ -1,5 +1,6 @@
 import argparse
 import asyncio
+import contextvars
 import logging
 import os
 from datetime import datetime, timezone
@@ -47,6 +48,10 @@ from research_desk import ResearchDesk
 
 dotenv.load_dotenv()
 logger = logging.getLogger(__name__)
+
+# Set while retrying a forecast with the quick (no-thinking) model; per task,
+# so other questions running at the same time are unaffected.
+_USE_QUICK_FORECASTER = contextvars.ContextVar("use_quick_forecaster", default=False)
 
 
 class FallTemplateBot2026(ForecastBot):
@@ -205,6 +210,39 @@ class FallTemplateBot2026(ForecastBot):
         )
         return prompt
 
+    ############################ RETRY WITHOUT THINKING ############################
+    # Ember writes its thinking into the answer text. On long numeric/date
+    # questions it can run out of room before the final percentiles, and the
+    # parser then finds nothing (2 of 11 practice questions on 2026-12-05).
+    # One retry with thinking off is far better than skipping the question.
+
+    def get_llm(self, purpose="default", guarantee_type=None):  # type: ignore[override]
+        if purpose == "default" and _USE_QUICK_FORECASTER.get() and "summarizer" in self._llms:
+            purpose = "summarizer"
+        return super().get_llm(purpose, guarantee_type)
+
+    async def _with_quick_retry(self, run, question, research):
+        try:
+            return await run(question, research)
+        except Exception as error:
+            logger.warning(
+                f"Forecast failed on {question.page_url} ({str(error)[:200]}); retrying without thinking"
+            )
+            token = _USE_QUICK_FORECASTER.set(True)
+            try:
+                return await run(question, research)
+            finally:
+                _USE_QUICK_FORECASTER.reset(token)
+
+    async def _run_forecast_on_multiple_choice(self, question, research):
+        return await self._with_quick_retry(self._run_forecast_on_multiple_choice_once, question, research)
+
+    async def _run_forecast_on_numeric(self, question, research):
+        return await self._with_quick_retry(self._run_forecast_on_numeric_once, question, research)
+
+    async def _run_forecast_on_date(self, question, research):
+        return await self._with_quick_retry(self._run_forecast_on_date_once, question, research)
+
     ##################################### BINARY QUESTIONS #####################################
 
     async def _run_forecast_on_binary(
@@ -282,7 +320,7 @@ class FallTemplateBot2026(ForecastBot):
 
     ##################################### MULTIPLE CHOICE QUESTIONS #####################################
 
-    async def _run_forecast_on_multiple_choice(
+    async def _run_forecast_on_multiple_choice_once(
         self, question: MultipleChoiceQuestion, research: str
     ) -> ReasonedPrediction[PredictedOptionList]:
         prompt = clean_indents(
@@ -362,7 +400,7 @@ class FallTemplateBot2026(ForecastBot):
 
     ##################################### NUMERIC QUESTIONS #####################################
 
-    async def _run_forecast_on_numeric(
+    async def _run_forecast_on_numeric_once(
         self, question: NumericQuestion, research: str
     ) -> ReasonedPrediction[NumericDistribution]:
         upper_bound_message, lower_bound_message = (
@@ -461,7 +499,7 @@ class FallTemplateBot2026(ForecastBot):
 
     ##################################### DATE QUESTIONS #####################################
 
-    async def _run_forecast_on_date(
+    async def _run_forecast_on_date_once(
         self, question: DateQuestion, research: str
     ) -> ReasonedPrediction[NumericDistribution]:
         upper_bound_message, lower_bound_message = (
@@ -790,7 +828,7 @@ def ember_llms() -> dict[str, str | GeneralLlm]:
         model=model,
         temperature=0.6,
         timeout=900,
-        max_tokens=6144,
+        max_tokens=12288,  # thinking is written into the answer, so leave room
         extra_body={"chat_template_kwargs": {"enable_thinking": True}},
         **common,
     )
