@@ -24,6 +24,9 @@ export METACULUS_TOKEN BOT_BACKEND=ember
 if [ "$MODE" = "live" ]; then
   GATE_OUT="$(mktemp)"
   GITHUB_OUTPUT="$GATE_OUT" /usr/bin/python3 gate.py >> "$LOG" 2>&1
+  # Safety net: every 6 hours run the full bot anyway, in case the pre-check
+  # ever misjudges (the bot itself still skips questions it has answered).
+  if [ $(( 10#$(date +%H) % 6 )) -eq 0 ] && [ "$(date +%M)" -lt 30 ]; then echo "run=true" >> "$GATE_OUT"; fi
   if ! grep -q "run=true" "$GATE_OUT"; then rm -f "$GATE_OUT"; exit 0; fi
   rm -f "$GATE_OUT"
 fi
