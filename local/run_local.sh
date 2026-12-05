@@ -23,7 +23,7 @@ export METACULUS_TOKEN BOT_BACKEND=ember
 # 3. Nothing to do? Stop before touching Ember (one small HTTP call).
 if [ "$MODE" = "live" ]; then
   GATE_OUT="$(mktemp)"
-  GITHUB_OUTPUT="$GATE_OUT" /usr/bin/python3 gate.py >> "$LOG" 2>&1
+  say "pre-check: $(GITHUB_OUTPUT="$GATE_OUT" /usr/bin/python3 gate.py 2>&1 | tr '\n' ' ')"
   # Safety net: every 6 hours run the full bot anyway, in case the pre-check
   # ever misjudges (the bot itself still skips questions it has answered).
   if [ $(( 10#$(date +%H) % 6 )) -eq 0 ] && [ "$(date +%M)" -lt 30 ]; then echo "run=true" >> "$GATE_OUT"; fi
