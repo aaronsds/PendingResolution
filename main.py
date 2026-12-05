@@ -724,6 +724,26 @@ def llm_overrides_from_env() -> dict[str, str | GeneralLlm]:
     return {**FallTemplateBot2026._llm_config_defaults(), **overrides}
 
 
+class EmberLlm(GeneralLlm):
+    """GeneralLlm that sends Ember one request at a time.
+
+    The bot works on several questions and forecasts at once. A cloud API
+    shrugs that off, but Ember's brain batches parallel requests on the
+    MacBook's GPU, and ~8 long thinking requests together ran it out of GPU
+    memory and crashed it (2026-12-05). A shared lock per event loop queues
+    the calls instead; the wait doesn't count toward the request timeout.
+    """
+
+    _locks: dict[int, asyncio.Semaphore] = {}
+    max_parallel = int(os.getenv("EMBER_MAX_PARALLEL") or 1)
+
+    async def _mockable_direct_call_to_model(self, prompt):  # type: ignore[override]
+        loop_id = id(asyncio.get_running_loop())
+        lock = EmberLlm._locks.setdefault(loop_id, asyncio.Semaphore(self.max_parallel))
+        async with lock:
+            return await super()._mockable_direct_call_to_model(prompt)
+
+
 def ember_llms() -> dict[str, str | GeneralLlm]:
     """Everything local and free: Ember's brain (an OpenAI-compatible mlx-lm
     server on this Mac) does the reasoning and parsing, Ember's SearXNG does
@@ -741,15 +761,15 @@ def ember_llms() -> dict[str, str | GeneralLlm]:
     common = dict(base_url=base_url, api_key="local", allowed_tries=2)
     # Thinking on for the forecast itself (better reasoning, ~4x slower);
     # off for the quick reformatting/summarizing jobs.
-    thinker = GeneralLlm(
+    thinker = EmberLlm(
         model=model,
         temperature=0.6,
         timeout=900,
-        max_tokens=8192,
+        max_tokens=6144,
         extra_body={"chat_template_kwargs": {"enable_thinking": True}},
         **common,
     )
-    quick = GeneralLlm(
+    quick = EmberLlm(
         model=model,
         temperature=0.2,
         timeout=300,

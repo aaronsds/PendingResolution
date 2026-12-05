@@ -34,12 +34,19 @@ if ! curl -sf -m 10 http://127.0.0.1:31339/v1/models > /dev/null; then
   exit 0
 fi
 
+# One bot run at a time (a manual test and the 30-minute job could overlap).
+LOCK="$HOME/Library/Caches/metaculus-bot.lock"
+find "$LOCK" -maxdepth 0 -mmin +240 -exec rmdir {} \; 2>/dev/null  # stale after a hard kill
+if ! mkdir "$LOCK" 2>/dev/null; then say "another run is still going; skipping"; exit 0; fi
+trap 'rmdir "$LOCK" 2>/dev/null' EXIT
+
 # 5. Forecast. caffeinate -i keeps the Mac from idling to sleep mid-run and
 #    ends with the run (no display assertion, so the screen still locks).
 case "$MODE" in
   live) ARGS="--mode tournament" ;;
-  test) ARGS="--mode test_questions" ;;
-  dry)  ARGS="--mode test_questions"; export BOT_PUBLISH=false ;;
+  # Practice runs: 1 forecast per question instead of 5, so they finish faster.
+  test) ARGS="--mode test_questions"; export BOT_PREDICTIONS=1 ;;
+  dry)  ARGS="--mode test_questions"; export BOT_PREDICTIONS=1 BOT_PUBLISH=false ;;
   *) echo "usage: $0 [live|test|dry]"; exit 2 ;;
 esac
 OUT="$(mktemp)"
