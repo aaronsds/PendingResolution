@@ -4,7 +4,9 @@ This fork runs **on the Mac, with Ember's local model**, not in GitHub Actions:
 
 - `local/install.sh`: one-time setup (code in `~/AI/pendingresolution`, token in the macOS Keychain, launchd job every 30 min, practice run).
 - `local/run_local.sh [live|test|dry]`: a run. `gate.py` asks Metaculus first and exits in about a second when there's nothing new.
-- `BOT_BACKEND=ember` in `main.py`: Ember's brain (Qwen3.5-122B on 127.0.0.1:31339, thinking on for forecasts) does the reasoning, Ember's SearXNG (31337) does the research, so it costs $0.
+- `BOT_BACKEND=ember` in `main.py`: Ember's brain (Qwen3.5-122B on 127.0.0.1:31339, thinking on for forecasts) does the reasoning, Ember's SearXNG (31337) does the searching, so it costs $0.
+- `research_desk/`: primary sources first. Outside-view base rate before any research, then the question's own resolution source, key players' Telegram/Bluesky channels, official sites (site: searches in English and the local language), state media (labelled as claims), and news only to fill gaps. Every opened page is read, translated and cut to dated facts with links. **Edit `research_desk/sources.yaml`** to add regions, outlets or channels. Budget: `BOT_RESEARCH_MINUTES` (12), `BOT_RESEARCH_PAGES` (12).
+- Binary forecasts are kept between 2% and 98% (`BOT_CLIP`).
 - Results go to the phone through Ember's ntfy alerts. Log: `~/Library/Logs/ember/metaculus-bot.log`.
 - `BOT_FORECAST_MODEL` swaps only the final forecaster (e.g. to a model paid for by Metaculus credits). The GitHub workflow is a backup that runs on a schedule only if the repo variable `BOT_RUN_IN_GITHUB` is `true`.
 

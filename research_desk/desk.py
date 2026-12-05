@@ -1,0 +1,404 @@
+"""Primary-sources-first research for one forecasting question.
+
+Order of work (each step only if time is left; see ResearchDesk.minutes):
+ 0. Outside view: Ember estimates a base rate BEFORE seeing any research, so
+    the day's headlines don't swamp it.
+ 1. Plan: Ember tags the question with regions/topics from sources.yaml, names
+    the key players, and writes search queries (also translated into the
+    region's languages).
+ 2. Resolution source: links named in the question itself are read first.
+ 3. Key players' own channels listed in sources.yaml (Telegram, Bluesky).
+ 4. Official sites (governments, ministries, courts, data agencies), searched
+    with site: filters, in English and the local languages.
+ 5. State media (labelled as that side's claims), then independent news only
+    to fill gaps.
+Every page that is opened gets read by Ember, translated if needed, and boiled
+down to dated facts with the link. The brief keeps primary and secondary
+material apart so the forecaster can weigh them differently.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import os
+import re
+import time
+import urllib.parse
+from dataclasses import dataclass, field
+from pathlib import Path
+
+import yaml
+
+from research_desk import fetch
+
+logger = logging.getLogger(__name__)
+
+SOURCES_FILE = Path(__file__).with_name("sources.yaml")
+TIER_LABELS = {
+    "resolution": "Resolution source named in the question",
+    "own_words": "Key players' own channels",
+    "official": "Official / first-hand sources",
+    "state_media": "State media (what that government is saying, not verified fact)",
+    "news": "Independent news (secondary)",
+}
+
+
+@dataclass
+class Lead:
+    tier: str
+    url: str
+    hint: str = ""  # search snippet or why it was picked
+
+
+@dataclass
+class Note:
+    tier: str
+    url: str
+    title: str
+    facts: str
+
+
+@dataclass
+class Plan:
+    regions: list[str] = field(default_factory=list)
+    topics: list[str] = field(default_factory=list)
+    key_players: list[str] = field(default_factory=list)
+    queries: list[str] = field(default_factory=list)
+    native_queries: dict[str, list[str]] = field(default_factory=dict)
+
+
+def _load_sources() -> dict:
+    with open(SOURCES_FILE) as handle:
+        return yaml.safe_load(handle) or {}
+
+
+def _first_json(text: str) -> dict:
+    match = re.search(r"\{.*\}", text, re.S)
+    if not match:
+        return {}
+    try:
+        return json.loads(match.group(0))
+    except json.JSONDecodeError:
+        return {}
+
+
+class ResearchDesk:
+    def __init__(
+        self,
+        llm,  # anything with `await llm.invoke(prompt) -> str` (Ember, thinking off)
+        searxng_url: str | None = None,
+        minutes: float | None = None,
+        max_pages: int | None = None,
+    ) -> None:
+        self.llm = llm
+        self.searxng_url = (
+            searxng_url or os.getenv("SEARXNG_URL") or "http://127.0.0.1:31337"
+        ).rstrip("/")
+        self.minutes = float(minutes or os.getenv("BOT_RESEARCH_MINUTES") or 12)
+        self.max_pages = int(max_pages or os.getenv("BOT_RESEARCH_PAGES") or 12)
+        self.sources = _load_sources()
+
+    # ------------------------------------------------------------------ main
+    async def research(self, question) -> str:
+        started = time.monotonic()
+        deadline = started + self.minutes * 60
+        text = question.question_text
+        rules = f"{question.resolution_criteria or ''}\n{question.fine_print or ''}"
+
+        outside_view = await self._outside_view(question)
+        plan = await self._plan(question)
+        entries = self._entries_for(plan)
+        log = [f"regions/topics: {', '.join(plan.regions + plan.topics) or 'none matched'}"]
+
+        notes: list[Note] = []
+        posts = await self._own_words(entries, plan, text, rules)
+
+        leads: list[Lead] = []
+        leads += self._resolution_leads(question)
+        leads += await self._site_leads(entries, plan, "primary", "official", per_domain=2)
+        leads += await self._site_leads(entries, plan, "state_media", "state_media", per_domain=1)
+        leads += await self._news_leads(entries, plan)
+
+        seen: set[str] = set()
+        opened = 0
+        for lead in leads:
+            if opened >= self.max_pages or time.monotonic() > deadline:
+                log.append(f"stopped at {opened} pages (time or page budget)")
+                break
+            if lead.url in seen:
+                continue
+            seen.add(lead.url)
+            note = await self._read(lead, text, rules)
+            opened += 1
+            if note:
+                notes.append(note)
+
+        minutes_used = (time.monotonic() - started) / 60
+        log.append(f"opened {opened} pages, kept {len(notes)}, {minutes_used:.1f} min")
+        logger.info(f"Research desk for {question.page_url}: {'; '.join(log)}")
+        return self._brief(outside_view, plan, posts, notes, log)
+
+    # --------------------------------------------------------- 0. outside view
+    async def _outside_view(self, question) -> str:
+        prompt = f"""Before any research, give the OUTSIDE VIEW for this forecasting question.
+Name the best reference class (similar past situations), say roughly how often the
+outcome happened in that class over a comparable time window, and give a base-rate
+estimate. Use only general knowledge, no current news. Under 120 words.
+
+Question: {question.question_text}
+Resolution: {question.resolution_criteria}"""
+        try:
+            return (await self.llm.invoke(prompt)).strip()
+        except Exception as error:
+            return f"(outside view failed: {error})"
+
+    # ----------------------------------------------------------------- 1. plan
+    async def _plan(self, question) -> Plan:
+        regions = self.sources.get("regions", {})
+        topics = self.sources.get("topics", {})
+        menu = "\n".join(
+            f"- {key}: {', '.join(map(str, entry.get('match', [])))}"
+            for key, entry in {**regions, **topics}.items()
+        )
+        languages = sorted(
+            {lang for entry in regions.values() for lang in entry.get("languages", [])}
+        )
+        prompt = f"""You plan research for a forecasting question. Reply with JSON only.
+
+Question: {question.question_text}
+Background: {(question.background_info or '')[:1500]}
+Resolution: {question.resolution_criteria}
+
+Pick the matching entries (zero or more) from this list:
+{menu}
+
+Return:
+{{"entries": ["key", ...],
+  "key_players": ["the people or institutions whose decisions or statements decide this", ...],
+  "queries": ["2-3 short English search queries aimed at official statements, data or documents, not opinion"],
+  "native_queries": {{"<language code>": ["the same queries translated, in that script"]}}}}
+Only use language codes from: {', '.join(languages)}, and only for the regions you picked."""
+        plan = Plan()
+        try:
+            data = _first_json(await self.llm.invoke(prompt))
+        except Exception:
+            data = {}
+        for key in data.get("entries", []):
+            if key in regions:
+                plan.regions.append(key)
+            elif key in topics:
+                plan.topics.append(key)
+        if not plan.regions and not plan.topics:  # fall back to keyword match
+            haystack = f"{question.question_text} {question.background_info or ''}".lower()
+            for key, entry in {**regions, **topics}.items():
+                if any(str(word).lower() in haystack for word in entry.get("match", [])):
+                    (plan.regions if key in regions else plan.topics).append(key)
+        plan.key_players = [str(p) for p in data.get("key_players", [])][:6]
+        plan.queries = [str(q)[:200] for q in data.get("queries", [])][:3] or [
+            question.question_text[:200]
+        ]
+        native = data.get("native_queries") or {}
+        if isinstance(native, dict):
+            plan.native_queries = {
+                lang: [str(q)[:200] for q in qs][:2]
+                for lang, qs in native.items()
+                if isinstance(qs, list)
+            }
+        return plan
+
+    def _entries_for(self, plan: Plan) -> list[dict]:
+        regions = self.sources.get("regions", {})
+        topics = self.sources.get("topics", {})
+        picked = [regions[k] for k in plan.regions] + [topics[k] for k in plan.topics]
+        return picked + [self.sources.get("global", {})]
+
+    # ------------------------------------------------------ search helpers
+    async def _search(self, query: str, categories: str = "general", language: str = "") -> list[dict]:
+        params = {"q": query[:200], "format": "json", "categories": categories}
+        if language:
+            params["language"] = language
+        url = f"{self.searxng_url}/search?{urllib.parse.urlencode(params)}"
+
+        def call() -> list[dict]:
+            import urllib.request
+
+            with urllib.request.urlopen(url, timeout=30) as response:
+                return json.load(response).get("results", [])
+
+        try:
+            return await asyncio.to_thread(call)
+        except Exception as error:
+            logger.warning(f"search failed ({query!r}): {error}")
+            return []
+
+    # --------------------------------------------------- 2. resolution source
+    def _resolution_leads(self, question) -> list[Lead]:
+        blob = " ".join(
+            str(x or "")
+            for x in (question.resolution_criteria, question.fine_print, question.background_info)
+        )
+        urls = re.findall(r"https?://[^\s)\]>\"']+", blob)
+        leads = []
+        for url in dict.fromkeys(u.rstrip(".,;") for u in urls):
+            if "metaculus.com" in url:
+                continue
+            leads.append(Lead("resolution", url, "named in the question"))
+        return leads[:4]
+
+    # ------------------------------------------------- 3. players' own words
+    async def _own_words(self, entries: list[dict], plan: Plan, text: str, rules: str) -> list[Note]:
+        notes: list[Note] = []
+        for entry in entries:
+            feeds = [(c, self._telegram) for c in entry.get("telegram", []) or []]
+            feeds += [(h, self._bluesky) for h in entry.get("bluesky", []) or []]
+            for name, reader in feeds:
+                found = await asyncio.to_thread(reader, name)
+                if not found:
+                    continue
+                url, title, posts = found
+                note = await self._extract("own_words", url, title, posts, text, rules)
+                if note:
+                    notes.append(note)
+        return notes
+
+    @staticmethod
+    def _telegram(channel: str) -> tuple[str, str, str] | None:
+        """Latest public posts of a channel, from its t.me/s/ web preview."""
+        url = f"https://t.me/s/{channel.lstrip('@')}"
+        try:
+            _, _, page = fetch.get(url)
+        except Exception as error:
+            logger.warning(f"telegram {channel}: {error}")
+            return None
+        posts = []
+        for block in page.split("tgme_widget_message_wrap")[1:]:
+            body = re.search(r'tgme_widget_message_text[^>]*>(.*?)</div>', block, re.S)
+            when = re.search(r'<time[^>]*datetime="([^"]+)"', block)
+            link = re.search(r'href="(https://t\.me/[^"/]+/\d+)"', block)
+            if body:
+                posts.append(
+                    f"[{(when.group(1) if when else '')[:10]}] {link.group(1) if link else ''}\n"
+                    f"{fetch.strip_tags(body.group(1))[:800]}"
+                )
+        return (url, f"Telegram @{channel}", "\n\n".join(posts[-20:])) if posts else None
+
+    @staticmethod
+    def _bluesky(handle: str) -> tuple[str, str, str] | None:
+        api = (
+            "https://public.api.bsky.app/xrpc/app.bsky.feed.getAuthorFeed?"
+            + urllib.parse.urlencode({"actor": handle, "limit": 40})
+        )
+        try:
+            _, _, body = fetch.get(api, accept="application/json")
+            feed = json.loads(body).get("feed", [])
+        except Exception as error:
+            logger.warning(f"bluesky {handle}: {error}")
+            return None
+        posts = []
+        for item in feed:
+            post = item.get("post", {})
+            record = post.get("record", {})
+            rkey = post.get("uri", "").rsplit("/", 1)[-1]
+            posts.append(
+                f"[{record.get('createdAt', '')[:10]}] https://bsky.app/profile/{handle}/post/{rkey}\n"
+                f"{record.get('text', '')[:800]}"
+            )
+        url = f"https://bsky.app/profile/{handle}"
+        return (url, f"Bluesky @{handle}", "\n\n".join(posts)) if posts else None
+
+    # ----------------------------------------------- 4/5. site-filtered search
+    async def _site_leads(self, entries, plan: Plan, key: str, tier: str, per_domain: int) -> list[Lead]:
+        domains = list(dict.fromkeys(d for e in entries for d in (e.get(key) or [])))[:8]
+        queries: list[tuple[str, str]] = [(q, "") for q in plan.queries[:2]]
+        for lang, translated in plan.native_queries.items():
+            queries += [(q, lang) for q in translated[:1]]
+        leads: list[Lead] = []
+        for domain in domains:
+            found = 0
+            for query, lang in queries:
+                if found >= per_domain:
+                    break
+                for result in await self._search(f"site:{domain} {query}", language=lang):
+                    url = result.get("url", "")
+                    if domain.split("/")[0] in urllib.parse.urlsplit(url).netloc:
+                        leads.append(Lead(tier, url, result.get("content", "")[:300]))
+                        found += 1
+                        if found >= per_domain:
+                            break
+        return leads
+
+    async def _news_leads(self, entries, plan: Plan) -> list[Lead]:
+        leads = await self._site_leads(entries, plan, "media", "news", per_domain=1)
+        if len(leads) < 3:  # nothing from the listed outlets: plain news search
+            for result in (await self._search(plan.queries[0], categories="news"))[:4]:
+                leads.append(Lead("news", result.get("url", ""), result.get("content", "")[:300]))
+        return leads[:6]
+
+    # ------------------------------------------------------- reading a page
+    async def _read(self, lead: Lead, question_text: str, rules: str) -> Note | None:
+        try:
+            final_url, content_type, body = await asyncio.to_thread(fetch.get, lead.url)
+        except Exception as error:
+            logger.info(f"skip {lead.url}: {error}")
+            return None
+        if "html" in content_type or body.lstrip().startswith("<"):
+            title, text = fetch.html_to_text(body)
+        elif "json" in content_type or "text" in content_type or "csv" in content_type:
+            title, text = final_url, body[:12_000]
+        else:
+            return None  # PDFs and binaries: not read yet
+        if len(text) < 200:
+            return None
+        return await self._extract(lead.tier, final_url, title, text, question_text, rules)
+
+    async def _extract(self, tier, url, title, text, question_text, rules) -> Note | None:
+        final_url = url
+        prompt = f"""You are a research assistant for a forecaster. Read the page below
+(it may be in any language) and extract ONLY facts relevant to the question, in English.
+
+Question: {question_text}
+Resolution rules: {rules[:1500]}
+
+Rules:
+- One bullet per fact, each starting with the date it refers to if the page gives one.
+- Quote official statements briefly and say who said them.
+- Keep the link of a post or document when the text gives one.
+- Note numbers exactly as written.
+- Do not add anything that is not on the page. If nothing on the page is relevant, reply exactly NONE.
+
+Page title: {title}
+Page URL: {final_url}
+---
+{text}
+---"""
+        try:
+            facts = (await self.llm.invoke(prompt)).strip()
+        except Exception as error:
+            logger.info(f"reader failed on {final_url}: {error}")
+            return None
+        if not facts or facts.upper().startswith("NONE"):
+            return None
+        return Note(tier, final_url, title[:150], facts[:2500])
+
+    # ------------------------------------------------------------- the brief
+    @staticmethod
+    def _brief(outside_view: str, plan: Plan, posts: list[Note], notes: list[Note], log: list[str]) -> str:
+        parts = ["## Outside view (estimated before any research)", outside_view]
+        if plan.key_players:
+            parts += ["", "## Key players", ", ".join(plan.key_players)]
+        by_tier: dict[str, list[Note]] = {}
+        for note in posts + notes:
+            by_tier.setdefault(note.tier, []).append(note)
+        for tier in TIER_LABELS:
+            items = by_tier.get(tier)
+            if not items:
+                continue
+            parts += ["", f"## {TIER_LABELS[tier]}"]
+            for note in items:
+                parts += [f"### {note.title}", note.url, note.facts]
+        if not notes and not posts:
+            parts += ["", "## Findings", "No relevant primary or secondary material was found."]
+        parts += ["", f"(research log: {'; '.join(log)})"]
+        return "\n".join(parts)

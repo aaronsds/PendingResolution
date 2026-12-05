@@ -1,0 +1,106 @@
+# Primary sources the research desk checks, by region and topic.
+#
+# Edit freely: add a region, an outlet or a channel, save, and the next run uses it
+# (the Mac pulls the repo before each run). No code changes needed.
+#
+# Each region or topic has:
+#   match:       words that make Ember pick this entry (she also picks by meaning)
+#   languages:   ISO codes to search in besides English; Ember translates the queries
+#   primary:     official / first-hand sites (governments, ministries, courts, data
+#                agencies, parliaments, the players' own sites). Searched first.
+#   telegram:    public Telegram channels (t.me/<name>) that are the player's OWN channel.
+#                Only list channels you've checked are official.
+#   bluesky:     Bluesky handles that are the player's own account.
+#   state_media: outlets that speak for a government. Read as "what this side is
+#                saying", never as fact.
+#   media:       independent news, used only to fill gaps.
+#
+# Every question also gets: the resolution source named in the question itself,
+# and the global entries at the bottom.
+
+regions:
+  israel:
+    match: [Israel, Israeli, Netanyahu, IDF, Knesset, Gaza, Hamas, Hezbollah, West Bank, Jerusalem]
+    languages: [he]
+    primary:
+      - gov.il                 # all ministries, PMO and MFA statements
+      - idf.il
+      - knesset.gov.il
+      - cbs.gov.il             # Central Bureau of Statistics
+      - supremecourt.gov.il
+    telegram: []
+    bluesky: []
+    state_media: []
+    media: [timesofisrael.com, haaretz.com, ynetnews.com, ynet.co.il, israelhayom.co.il, jpost.com]
+
+  iran:
+    match: [Iran, Iranian, Tehran, Khamenei, IRGC, Pezeshkian, Majlis, JCPOA, enrichment]
+    languages: [fa]
+    primary:
+      - khamenei.ir            # Supreme Leader's office (english.khamenei.ir too)
+      - president.ir
+      - mfa.ir
+      - aeoi.org.ir            # Atomic Energy Organization of Iran
+      - iaea.org               # IAEA reports and Board statements on Iran
+    telegram: []
+    bluesky: []
+    state_media: [irna.ir, en.irna.ir, presstv.ir, tasnimnews.com, farsnews.ir, kayhan.ir, mehrnews.com]
+    media: [iranintl.com, radiofarda.com, amwaj.media]
+
+  middle_east_wider:
+    match: [Saudi, UAE, Qatar, Lebanon, Syria, Iraq, Yemen, Houthi, Jordan, Egypt, Turkey]
+    languages: [ar, tr]
+    primary: [un.org, securitycouncilreport.org]
+    telegram: []
+    bluesky: []
+    state_media: [spa.gov.sa, wam.ae, aa.com.tr]
+    media: [aljazeera.com, al-monitor.com, thenationalnews.com, reuters.com]
+
+  russia_ukraine:
+    match: [Russia, Russian, Putin, Kremlin, Ukraine, Ukrainian, Zelensky, Kyiv, Moscow]
+    languages: [ru, uk]
+    primary: [kremlin.ru, mid.ru, president.gov.ua, mfa.gov.ua, mil.gov.ua, rada.gov.ua]
+    telegram: []
+    bluesky: []
+    state_media: [tass.com, ria.ru, ukrinform.net]
+    media: [kyivindependent.com, meduza.io, reuters.com]
+
+  china_taiwan:
+    match: [China, Chinese, Beijing, Xi Jinping, Taiwan, Taipei, PLA, Hong Kong]
+    languages: [zh]
+    primary: [gov.cn, fmprc.gov.cn, mod.gov.cn, stats.gov.cn, president.gov.tw, mnd.gov.tw, mac.gov.tw]
+    telegram: []
+    bluesky: []
+    state_media: [xinhuanet.com, globaltimes.cn, chinadaily.com.cn]
+    media: [scmp.com, focustaiwan.tw, reuters.com]
+
+topics:
+  us_politics:
+    match: [Congress, Senate, House, White House, president, Supreme Court, executive order, bill, election]
+    primary: [congress.gov, whitehouse.gov, federalregister.gov, supremecourt.gov, fec.gov, senate.gov, house.gov]
+    bluesky: []
+    media: [apnews.com, politico.com, reuters.com]
+
+  us_economy:
+    match: [inflation, CPI, unemployment, GDP, Fed, interest rate, payrolls, recession, Treasury yield]
+    primary: [bls.gov, bea.gov, federalreserve.gov, fred.stlouisfed.org, treasury.gov, census.gov]
+    media: [reuters.com, bloomberg.com, cnbc.com]
+
+  markets_companies:
+    match: [stock, share price, earnings, IPO, market cap, acquisition, SEC filing, company]
+    primary: [sec.gov]
+    media: [reuters.com, cnbc.com, bloomberg.com]
+
+  ai_tech:
+    match: [AI, model, OpenAI, Anthropic, Google DeepMind, benchmark, GPU, Nvidia, LLM]
+    primary: [arxiv.org, openai.com, anthropic.com, deepmind.google, blog.google, nvidianews.nvidia.com, lmarena.ai, epoch.ai]
+    media: [theverge.com, techcrunch.com, reuters.com]
+
+  science_health:
+    match: [WHO, outbreak, vaccine, FDA, CDC, clinical trial, NASA, launch, pandemic]
+    primary: [who.int, cdc.gov, fda.gov, clinicaltrials.gov, nasa.gov, ecdc.europa.eu]
+    media: [statnews.com, nature.com, reuters.com]
+
+global:
+  primary: [un.org, iaea.org, imf.org, worldbank.org]
+  media: [reuters.com, apnews.com, bbc.com]

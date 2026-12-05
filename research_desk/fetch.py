@@ -1,0 +1,110 @@
+"""Careful page fetching for the research desk (standard library only).
+
+Read-only GETs with a size cap and timeout, and a guard so a link in a
+question or a search result can never make the bot open anything on the Mac
+itself or the home network (the Mac runs Ember's own services on 127.0.0.1).
+"""
+
+import html
+import ipaddress
+import re
+import socket
+import urllib.parse
+import urllib.request
+from html.parser import HTMLParser
+
+MAX_BYTES = 2_000_000
+TIMEOUT = 20
+USER_AGENT = "Mozilla/5.0 (Macintosh; forecasting research bot) AppleWebKit/537.36"
+
+
+class BlockedUrl(Exception):
+    pass
+
+
+def check_url(url: str) -> None:
+    parts = urllib.parse.urlsplit(url)
+    if parts.scheme not in ("http", "https") or not parts.hostname:
+        raise BlockedUrl(f"not a web address: {url}")
+    try:
+        infos = socket.getaddrinfo(parts.hostname, parts.port or 443)
+    except socket.gaierror as error:
+        raise BlockedUrl(f"can't resolve {parts.hostname}: {error}")
+    for info in infos:
+        ip = ipaddress.ip_address(info[4][0])
+        if not ip.is_global:
+            raise BlockedUrl(f"{parts.hostname} points inside the home network ({ip})")
+
+
+class _SafeRedirects(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        check_url(newurl)  # every hop is checked, not just the first
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+_opener = urllib.request.build_opener(_SafeRedirects)
+
+
+def get(url: str, accept: str = "text/html,*/*") -> tuple[str, str, str]:
+    """Returns (final_url, content_type, body_text)."""
+    check_url(url)
+    request = urllib.request.Request(
+        url, headers={"User-Agent": USER_AGENT, "Accept": accept}
+    )
+    with _opener.open(request, timeout=TIMEOUT) as response:
+        content_type = response.headers.get("Content-Type", "")
+        body = response.read(MAX_BYTES)
+        charset = response.headers.get_content_charset() or "utf-8"
+        return response.geturl(), content_type, body.decode(charset, errors="replace")
+
+
+class _TextExtractor(HTMLParser):
+    SKIP = {"script", "style", "noscript", "nav", "footer", "header", "aside", "form", "svg"}
+    BLOCK = {"p", "div", "br", "li", "h1", "h2", "h3", "h4", "tr", "section", "article"}
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.parts: list[str] = []
+        self.title = ""
+        self._skip = 0
+        self._in_title = False
+
+    def handle_starttag(self, tag, attrs):
+        if tag in self.SKIP:
+            self._skip += 1
+        elif tag == "title":
+            self._in_title = True
+        elif tag in self.BLOCK:
+            self.parts.append("\n")
+
+    def handle_endtag(self, tag):
+        if tag in self.SKIP and self._skip:
+            self._skip -= 1
+        elif tag == "title":
+            self._in_title = False
+
+    def handle_data(self, data):
+        if self._in_title:
+            self.title += data
+        elif not self._skip:
+            self.parts.append(data)
+
+
+def html_to_text(page: str, limit: int = 12_000) -> tuple[str, str]:
+    """Returns (title, readable text) with boilerplate tags dropped."""
+    parser = _TextExtractor()
+    try:
+        parser.feed(page)
+    except Exception:
+        pass
+    text = "".join(parser.parts)
+    lines = [re.sub(r"[ \t ]+", " ", line).strip() for line in text.splitlines()]
+    # Keep lines that look like prose; menus and button labels are short.
+    kept = [line for line in lines if len(line) > 40]
+    return parser.title.strip(), "\n".join(kept)[:limit]
+
+
+def strip_tags(fragment: str) -> str:
+    text = re.sub(r"<br\s*/?>", "\n", fragment)
+    text = re.sub(r"<[^>]+>", "", text)
+    return html.unescape(text).strip()

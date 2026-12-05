@@ -43,6 +43,7 @@ from forecasting_tools import (
 )
 from integrations.keenable_searcher import KeenableSearcher
 from integrations.searxng_searcher import SearxngSearcher
+from research_desk import ResearchDesk
 
 dotenv.load_dotenv()
 logger = logging.getLogger(__name__)
@@ -163,6 +164,15 @@ class FallTemplateBot2026(ForecastBot):
                 research = await KeenableSearcher().invoke(question.question_text)
             elif researcher == "searxng":
                 research = await SearxngSearcher().invoke(question.question_text)
+            elif researcher == "desk":
+                # Primary-sources-first research (research_desk/), run by the
+                # cheap "summarizer" model: Ember with thinking off.
+                try:
+                    desk = ResearchDesk(self.get_llm("summarizer", "llm"))
+                    research = await desk.research(question)
+                except Exception as error:  # never skip a question over research
+                    logger.warning(f"Research desk failed, using plain search: {error}")
+                    research = await SearxngSearcher().invoke(question.question_text)
             elif not researcher or researcher == "None" or researcher == "no_research":
                 research = ""
             else:
@@ -220,6 +230,9 @@ class FallTemplateBot2026(ForecastBot):
             Your research assistant says:
             {research}
 
+            Start from the outside view (base rate) above and move away from it only as far as the evidence justifies.
+            Weigh the resolution source and the key players' own words above state media and news; state media tells you what that government claims, not what is true.
+
             Today is {datetime.now().strftime("%Y-%m-%d")}.
 
             Before answering you write:
@@ -257,7 +270,10 @@ class FallTemplateBot2026(ForecastBot):
             num_validation_samples=self._structure_output_validation_samples,
             additional_instructions=parsing_instructions,
         )
-        decimal_pred = max(0.01, min(0.99, binary_prediction.prediction_in_decimal))
+        # Keep away from 0% and 100%: one confident miss costs more than the
+        # sharpness gains (top bot makers clip to 2-98%). BOT_CLIP overrides.
+        clip = float(os.getenv("BOT_CLIP") or 0.02)
+        decimal_pred = max(clip, min(1 - clip, binary_prediction.prediction_in_decimal))
 
         logger.info(
             f"Forecasted URL {question.page_url} with prediction: {decimal_pred}."
@@ -289,6 +305,9 @@ class FallTemplateBot2026(ForecastBot):
 
             Your research assistant says:
             {research}
+
+            Start from the outside view (base rate) above and move away from it only as far as the evidence justifies.
+            Weigh the resolution source and the key players' own words above state media and news; state media tells you what that government claims, not what is true.
 
             Today is {datetime.now().strftime("%Y-%m-%d")}.
 
@@ -367,6 +386,9 @@ class FallTemplateBot2026(ForecastBot):
 
             Your research assistant says:
             {research}
+
+            Start from the outside view (base rate) above and move away from it only as far as the evidence justifies.
+            Weigh the resolution source and the key players' own words above state media and news; state media tells you what that government claims, not what is true.
 
             Today is {datetime.now().strftime("%Y-%m-%d")}.
 
@@ -461,6 +483,9 @@ class FallTemplateBot2026(ForecastBot):
 
             Your research assistant says:
             {research}
+
+            Start from the outside view (base rate) above and move away from it only as far as the evidence justifies.
+            Weigh the resolution source and the key players' own words above state media and news; state media tells you what that government claims, not what is true.
 
             Today is {datetime.now().strftime("%Y-%m-%d")}.
 
@@ -787,7 +812,7 @@ def ember_llms() -> dict[str, str | GeneralLlm]:
         "default": default,
         "summarizer": quick,
         "parser": quick,
-        "researcher": os.getenv("BOT_RESEARCHER", "").strip() or "searxng",
+        "researcher": os.getenv("BOT_RESEARCHER", "").strip() or "desk",
     }
 
 
