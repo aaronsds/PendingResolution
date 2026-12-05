@@ -2,8 +2,10 @@ name: Forecast on Metaculus Cup
 
 on:
   workflow_dispatch:
-  schedule:
-    - cron: "0 0 */2 * *" # runs at midnight every 2 days
+  # Schedule turned off: the Cup is not a bot-prize tournament, so this would
+  # spend LLM credits and Actions minutes for nothing. Run by hand if wanted.
+  # schedule:
+  #   - cron: "0 0 */2 * *"
 
 # Add concurrency group to prevent parallel runs
 concurrency:

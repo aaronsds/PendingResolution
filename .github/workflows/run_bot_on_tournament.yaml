@@ -1,45 +1,72 @@
 name: Forecast on new AI tournament questions
 
+# The bot normally runs on the Mac with Ember (local/run_local.sh under
+# launchd), so this scheduled copy only runs if the repository variable
+# BOT_RUN_IN_GITHUB is "true" (a backup, e.g. while the Mac is away; it then
+# needs an LLM key secret). Running it by hand always works. Hourly is enough:
+# tournament questions stay open for 3 hours.
 on:
   workflow_dispatch:
+    inputs:
+      force:
+        description: "Run the bot even if the pre-check finds nothing new"
+        type: boolean
+        default: false
   schedule:
-    - cron: "7,27,47 * * * *" # every 20 min, offset off the hour. Make sure to skip already-forecasted questions!
+    - cron: "17 * * * *" # hourly at :17, off the busy top of the hour
 
-# Add concurrency group to prevent parallel runs
 concurrency:
   group: ${{ github.workflow }}
   cancel-in-progress: false
 
-
-# Daily job to run the simple forecast bot
 jobs:
   forecast_job:
-    runs-on: ubuntu-latest # determines the machine that will run the job - keep as is
-    steps: # sets up the steps that will be run in order
-      # setup repository with all necessary dependencies - keep as is
+    if: vars.BOT_RUN_IN_GITHUB == 'true' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
       - name: Check out repository
         uses: actions/checkout@v4
+
+      # Seconds, no install: is there any open question we haven't forecast?
+      - name: Pre-check for new questions
+        id: gate
+        run: python3 gate.py
+        env:
+          METACULUS_TOKEN: ${{ secrets.METACULUS_TOKEN }}
+          FORCE_RUN: ${{ inputs.force }}
+
       - uses: actions/setup-python@v5
+        if: steps.gate.outputs.run == 'true'
         with:
           python-version: "3.11"
+
       - name: Install uv
+        if: steps.gate.outputs.run == 'true'
         uses: astral-sh/setup-uv@v10.3.0
         with:
           version: "0.13.1"
+          enable-cache: true # reuse downloaded packages between runs
+
       - name: Install dependencies
+        if: steps.gate.outputs.run == 'true'
         run: uv sync --locked
+
       - name: Run bot
-        run: |
-          uv run python main.py
-        # this reads the environment variables from the github repository.
-        # Store under Settings --> Secrets and variables --> Actions
+        if: steps.gate.outputs.run == 'true'
+        run: uv run python main.py
         env:
-          METACULUS_TOKEN: ${{ secrets.METACULUS_TOKEN }} # replace this with the name of the variable under which you stored your own Metaculus token
-          PERPLEXITY_API_KEY: ${{ secrets.PERPLEXITY_API_KEY }}
-          EXA_API_KEY: ${{ secrets.EXA_API_KEY }}
-          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          METACULUS_TOKEN: ${{ secrets.METACULUS_TOKEN }}
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           ASKNEWS_CLIENT_ID: ${{ secrets.ASKNEWS_CLIENT_ID }}
           ASKNEWS_SECRET: ${{ secrets.ASKNEWS_SECRET }}
+          PERPLEXITY_API_KEY: ${{ secrets.PERPLEXITY_API_KEY }}
+          EXA_API_KEY: ${{ secrets.EXA_API_KEY }}
           KEENABLE_API_KEY: ${{ secrets.KEENABLE_API_KEY }}
+          # Knobs you can change from your phone: repo Settings > Secrets and
+          # variables > Actions > Variables. Empty means "use the default".
+          BOT_FORECAST_MODEL: ${{ vars.BOT_FORECAST_MODEL }}
+          BOT_RESEARCHER: ${{ vars.BOT_RESEARCHER }}
+          BOT_PREDICTIONS: ${{ vars.BOT_PREDICTIONS }}

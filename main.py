@@ -1,6 +1,7 @@
 import argparse
 import asyncio
 import logging
+import os
 from datetime import datetime, timezone
 from typing import Literal
 
@@ -41,6 +42,7 @@ from forecasting_tools import (
     structure_output,
 )
 from integrations.keenable_searcher import KeenableSearcher
+from integrations.searxng_searcher import SearxngSearcher
 
 dotenv.load_dotenv()
 logger = logging.getLogger(__name__)
@@ -159,6 +161,8 @@ class FallTemplateBot2026(ForecastBot):
                 research = await searcher.invoke(prompt)
             elif researcher == "keenable":
                 research = await KeenableSearcher().invoke(question.question_text)
+            elif researcher == "searxng":
+                research = await SearxngSearcher().invoke(question.question_text)
             elif not researcher or researcher == "None" or researcher == "no_research":
                 research = ""
             else:
@@ -686,6 +690,87 @@ class FallTemplateBot2026(ForecastBot):
         )
 
 
+def llm_overrides_from_env() -> dict[str, str | GeneralLlm]:
+    """Model choices you can change from your phone, without editing code.
+
+    Set these as repository *variables* (not secrets) in GitHub:
+    - BOT_FORECAST_MODEL: the model that makes the final forecast, e.g.
+      "openrouter/anthropic/claude-opus-5.5". Empty = Sonnet 5.5 via OpenRouter.
+    - BOT_RESEARCHER: "asknews/news-summaries", "keenable", or a model name.
+      Empty = AskNews if its keys are set, otherwise Keenable. Both are free
+      for bot makers, so research costs no LLM credits; the paid model is
+      only used for the final forecasts.
+    - BOT_PREDICTIONS (read above): how many forecasts to average per question.
+    """
+    if os.getenv("BOT_BACKEND", "").strip().lower() == "ember":
+        return ember_llms()
+    overrides: dict[str, str | GeneralLlm] = {}
+    forecast_model = os.getenv("BOT_FORECAST_MODEL", "").strip()
+    if not forecast_model and os.getenv("OPENROUTER_API_KEY"):
+        # The locked forecasting-tools default is gpt-4o; Sonnet 5.5 is far
+        # stronger at about $0.13 per question with 5 forecasts ($2/$10 per M).
+        forecast_model = "openrouter/anthropic/claude-sonnet-5.5"
+    if forecast_model:
+        overrides["default"] = GeneralLlm(
+            model=forecast_model, temperature=0.3, timeout=160, allowed_tries=2
+        )
+    researcher = os.getenv("BOT_RESEARCHER", "").strip()
+    if not researcher:
+        has_asknews = os.getenv("ASKNEWS_CLIENT_ID") and os.getenv("ASKNEWS_SECRET")
+        researcher = "asknews/news-summaries" if has_asknews else "keenable"
+    overrides["researcher"] = researcher
+    # Start from the template's own defaults (cheap Haiku-class models for
+    # summarizing/parsing), then apply the overrides on top.
+    return {**FallTemplateBot2026._llm_config_defaults(), **overrides}
+
+
+def ember_llms() -> dict[str, str | GeneralLlm]:
+    """Everything local and free: Ember's brain (an OpenAI-compatible mlx-lm
+    server on this Mac) does the reasoning and parsing, Ember's SearXNG does
+    the research. Nothing leaves the Mac except search queries and the posted
+    forecast.
+
+    EMBER_BRAIN_URL / EMBER_BRAIN_MODEL override the defaults below.
+    BOT_FORECAST_MODEL, if set, still replaces only the final forecaster, so
+    free Metaculus credits can be used for that one step later.
+    """
+    base_url = os.getenv("EMBER_BRAIN_URL", "http://127.0.0.1:31339/v1")
+    model = "openai/" + os.getenv(
+        "EMBER_BRAIN_MODEL", "mlx-community/Qwen3.5-122B-A10B-4bit"
+    )
+    common = dict(base_url=base_url, api_key="local", allowed_tries=2)
+    # Thinking on for the forecast itself (better reasoning, ~4x slower);
+    # off for the quick reformatting/summarizing jobs.
+    thinker = GeneralLlm(
+        model=model,
+        temperature=0.6,
+        timeout=900,
+        max_tokens=8192,
+        extra_body={"chat_template_kwargs": {"enable_thinking": True}},
+        **common,
+    )
+    quick = GeneralLlm(
+        model=model,
+        temperature=0.2,
+        timeout=300,
+        max_tokens=2048,
+        extra_body={"chat_template_kwargs": {"enable_thinking": False}},
+        **common,
+    )
+    forecast_model = os.getenv("BOT_FORECAST_MODEL", "").strip()
+    default = (
+        GeneralLlm(model=forecast_model, temperature=0.3, timeout=160, allowed_tries=2)
+        if forecast_model
+        else thinker
+    )
+    return {
+        "default": default,
+        "summarizer": quick,
+        "parser": quick,
+        "researcher": os.getenv("BOT_RESEARCHER", "").strip() or "searxng",
+    }
+
+
 if __name__ == "__main__":
     logging.basicConfig(
         level=logging.INFO,
@@ -704,7 +789,8 @@ if __name__ == "__main__":
     run_mode: Literal["tournament", "metaculus_cup", "test_questions"] = args.mode
 
     check_environment(strict=True)
-    publish_to_metaculus = True
+    # BOT_PUBLISH=false gives a dry run: forecasts are made but not posted.
+    publish_to_metaculus = os.getenv("BOT_PUBLISH", "true").lower() != "false"
     print_startup_banner(run_mode, will_publish=publish_to_metaculus)
 
     # Configure the bot. The `llms=` block below is commented out to use
@@ -712,12 +798,13 @@ if __name__ == "__main__":
     # uncomment and edit to pin specific models.
     template_bot = FallTemplateBot2026(
         research_reports_per_question=1,
-        predictions_per_research_report=5,
+        predictions_per_research_report=int(os.getenv("BOT_PREDICTIONS") or 5),
         use_research_summary_to_forecast=False,
         publish_reports_to_metaculus=publish_to_metaculus,
         folder_to_save_reports_to=None,
         skip_previously_forecasted_questions=True,
         extra_metadata_in_explanation=True,
+        llms=llm_overrides_from_env(),
         # llms={
         #     "default": GeneralLlm(
         #         model="openrouter/openai/gpt-4o",

@@ -1,0 +1,57 @@
+#!/bin/bash
+# Runs the forecasting bot on this Mac with Ember's local brain + SearXNG.
+# Started every 30 minutes by launchd (local/com.ember.metaculus-bot.plist).
+#   run_local.sh            live: forecast on new tournament + MiniBench questions
+#   run_local.sh test       practice run on the bot-testing-area tournament
+#   run_local.sh dry        like test, but posts nothing
+set -uo pipefail
+cd "$(dirname "$0")/.." || exit 1
+export PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
+MODE="${1:-live}"
+LOG_DIR="$HOME/Library/Logs/ember"; mkdir -p "$LOG_DIR"
+LOG="$LOG_DIR/metaculus-bot.log"
+say() { echo "$(date '+%F %T') [$MODE] $*" >> "$LOG"; }
+
+# 1. Pick up any code changes pushed to GitHub (only the new commits travel).
+git pull --ff-only --quiet >> "$LOG" 2>&1 || say "git pull failed; running the copy on disk"
+
+# 2. Token from the macOS Keychain (never stored in a file).
+METACULUS_TOKEN="$(security find-generic-password -s metaculus-bot-token -w 2>/dev/null)"
+if [ -z "$METACULUS_TOKEN" ]; then say "no Keychain item metaculus-bot-token; run local/install.sh"; exit 1; fi
+export METACULUS_TOKEN BOT_BACKEND=ember
+
+# 3. Nothing to do? Stop before touching Ember (one small HTTP call).
+if [ "$MODE" = "live" ]; then
+  GATE_OUT="$(mktemp)"
+  GITHUB_OUTPUT="$GATE_OUT" /usr/bin/python3 gate.py >> "$LOG" 2>&1
+  if ! grep -q "run=true" "$GATE_OUT"; then rm -f "$GATE_OUT"; exit 0; fi
+  rm -f "$GATE_OUT"
+fi
+
+# 4. Is Ember's brain up? If not, skip quietly; the next run tries again.
+if ! curl -sf -m 10 http://127.0.0.1:31339/v1/models > /dev/null; then
+  say "Ember's brain isn't answering on 31339; skipping this run"
+  exit 0
+fi
+
+# 5. Forecast. caffeinate -i keeps the Mac from idling to sleep mid-run and
+#    ends with the run (no display assertion, so the screen still locks).
+case "$MODE" in
+  live) ARGS="--mode tournament" ;;
+  test) ARGS="--mode test_questions" ;;
+  dry)  ARGS="--mode test_questions"; export BOT_PUBLISH=false ;;
+  *) echo "usage: $0 [live|test|dry]"; exit 2 ;;
+esac
+OUT="$(mktemp)"
+say "starting"
+caffeinate -i uv run --quiet python main.py $ARGS > "$OUT" 2>&1
+STATUS=$?
+cat "$OUT" >> "$LOG"
+say "finished with exit code $STATUS"
+
+# 6. Tell the phone what happened (only when something did).
+SUMMARY="$(grep -E '🎉|⚠️|❌|✅' "$OUT" | head -12)"
+[ $STATUS -ne 0 ] && SUMMARY="Bot run failed (exit $STATUS). Log: $LOG"$'\n'"$(tail -3 "$OUT")"
+[ -n "$SUMMARY" ] && /usr/bin/python3 local/notify.py "$SUMMARY" >> "$LOG" 2>&1
+rm -f "$OUT"
+exit $STATUS

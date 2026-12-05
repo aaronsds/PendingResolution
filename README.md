@@ -1,3 +1,17 @@
+# PendingResolution: Shoshin's Metaculus bot
+
+This fork runs **on the Mac, with Ember's local model**, not in GitHub Actions:
+
+- `local/install.sh`: one-time setup (code in `~/AI/pendingresolution`, token in the macOS Keychain, launchd job every 30 min, practice run).
+- `local/run_local.sh [live|test|dry]`: a run. `gate.py` asks Metaculus first and exits in about a second when there's nothing new.
+- `BOT_BACKEND=ember` in `main.py`: Ember's brain (Qwen3.5-122B on 127.0.0.1:31339, thinking on for forecasts) does the reasoning, Ember's SearXNG (31337) does the research, so it costs $0.
+- Results go to the phone through Ember's ntfy alerts. Log: `~/Library/Logs/ember/metaculus-bot.log`.
+- `BOT_FORECAST_MODEL` swaps only the final forecaster (e.g. to a model paid for by Metaculus credits). The GitHub workflow is a backup that runs on a schedule only if the repo variable `BOT_RUN_IN_GITHUB` is `true`.
+
+The original template README follows.
+
+---
+
 # Simple Metaculus forecasting bot
 This repository contains a simple bot meant to get you started with creating your own bot for the AI Forecasting Tournament. Go to https://www.metaculus.com/futureeval/participate/ for more info and tournament rules (and then go to the  "Getting Started" section of our [resources](https://www.metaculus.com/notebooks/38928/ai-benchmark-resources/#want-to-join-the-ai-forecasting-benchmark) page).
 

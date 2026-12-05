@@ -41,3 +41,6 @@ jobs:
           ASKNEWS_CLIENT_ID: ${{ secrets.ASKNEWS_CLIENT_ID }}
           ASKNEWS_SECRET: ${{ secrets.ASKNEWS_SECRET }}
           KEENABLE_API_KEY: ${{ secrets.KEENABLE_API_KEY }}
+          BOT_FORECAST_MODEL: ${{ vars.BOT_FORECAST_MODEL }}
+          BOT_RESEARCHER: ${{ vars.BOT_RESEARCHER }}
+          BOT_PREDICTIONS: ${{ vars.BOT_PREDICTIONS }}
