@@ -16,7 +16,7 @@ export PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
 if ! command -v uv > /dev/null; then
   if command -v brew > /dev/null; then brew install uv; else curl -LsSf https://astral.sh/uv/install.sh | sh; fi
 fi
-(cd "$REPO" && uv sync --locked --quiet)
+(cd "$REPO" && uv sync --frozen --quiet)
 
 echo "3/5  Metaculus bot token -> macOS Keychain (item: metaculus-bot-token)"
 if security find-generic-password -s metaculus-bot-token > /dev/null 2>&1; then

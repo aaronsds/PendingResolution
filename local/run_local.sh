@@ -44,7 +44,7 @@ case "$MODE" in
 esac
 OUT="$(mktemp)"
 say "starting"
-caffeinate -i uv run --quiet python main.py $ARGS > "$OUT" 2>&1
+caffeinate -i uv run --frozen --quiet python main.py $ARGS > "$OUT" 2>&1
 STATUS=$?
 cat "$OUT" >> "$LOG"
 say "finished with exit code $STATUS"
