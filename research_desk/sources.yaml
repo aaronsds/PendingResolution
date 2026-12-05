@@ -17,6 +17,10 @@
 #
 # Every question also gets: the resolution source named in the question itself,
 # and the global entries at the bottom.
+#
+# A country that isn't listed still works: Ember names its language and its
+# official sites for that question (those suggestions are searched but marked
+# as Ember's guesses). Add the country here to make it permanent and checked.
 
 regions:
   israel:
@@ -73,6 +77,60 @@ regions:
     bluesky: []
     state_media: [xinhuanet.com, globaltimes.cn, chinadaily.com.cn]
     media: [scmp.com, focustaiwan.tw, reuters.com]
+
+  japan:
+    match: [Japan, Japanese, Tokyo, Diet, Bank of Japan, BOJ, yen, LDP]
+    languages: [ja]
+    primary: [kantei.go.jp, mofa.go.jp, mod.go.jp, boj.or.jp, stat.go.jp, shugiin.go.jp, sangiin.go.jp]
+    telegram: []
+    bluesky: []
+    state_media: [nhk.or.jp]
+    media: [japantimes.co.jp, asia.nikkei.com, kyodonews.net, mainichi.jp]
+
+  korea:
+    match: [Korea, Korean, Seoul, Pyongyang, Kim Jong Un, DPRK, North Korea, South Korea]
+    languages: [ko]
+    primary: [president.go.kr, mofa.go.kr, mnd.go.kr, unikorea.go.kr, bok.or.kr, kostat.go.kr, assembly.go.kr]
+    telegram: []
+    bluesky: []
+    state_media: [kcna.kp, rodong.rep.kp, yna.co.kr]
+    media: [koreaherald.com, koreajoongangdaily.joins.com, nknews.org, 38north.org]
+
+  india_south_asia:
+    match: [India, Indian, Modi, New Delhi, Pakistan, Islamabad, Bangladesh, Sri Lanka, RBI]
+    languages: [hi, ur]
+    primary: [pmindia.gov.in, mea.gov.in, pib.gov.in, rbi.org.in, eci.gov.in, mofa.gov.pk, pmo.gov.pk]
+    telegram: []
+    bluesky: []
+    state_media: [ddnews.gov.in, app.com.pk]
+    media: [thehindu.com, indianexpress.com, dawn.com, reuters.com]
+
+  europe:
+    match: [EU, European Union, Brussels, European Commission, ECB, NATO, Germany, France, UK, Britain, Poland, Italy, Spain]
+    languages: [de, fr, pl, it, es]
+    primary: [europa.eu, ecb.europa.eu, nato.int, gov.uk, parliament.uk, bundesregierung.de, bundestag.de, elysee.fr, gouvernement.fr, gov.pl]
+    telegram: []
+    bluesky: []
+    state_media: []
+    media: [politico.eu, ft.com, lemonde.fr, spiegel.de, bbc.com, reuters.com]
+
+  latin_america:
+    match: [Brazil, Mexico, Argentina, Venezuela, Colombia, Chile, Peru, Cuba, Lula, Milei, Maduro]
+    languages: [es, pt]
+    primary: [gov.br, planalto.gov.br, gob.mx, casarosada.gob.ar, argentina.gob.ar, cancilleria.gob.ve, banxico.org.mx, bcb.gov.br]
+    telegram: []
+    bluesky: []
+    state_media: [telesurtv.net, agenciabrasil.ebc.com.br]
+    media: [folha.uol.com.br, eluniversal.com.mx, lanacion.com.ar, reuters.com]
+
+  africa:
+    match: [Africa, Nigeria, South Africa, Ethiopia, Kenya, Sudan, Sahel, Mali, Egypt, African Union]
+    languages: [fr, ar]
+    primary: [au.int, gov.za, statehouse.gov.ng, statehouse.go.ke, ecowas.int]
+    telegram: []
+    bluesky: []
+    state_media: []
+    media: [theafricareport.com, premiumtimesng.com, dailymaverick.co.za, reuters.com]
 
 topics:
   us_politics:

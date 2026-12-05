@@ -40,6 +40,7 @@ TIER_LABELS = {
     "resolution": "Resolution source named in the question",
     "own_words": "Key players' own channels",
     "official": "Official / first-hand sources",
+    "official_guess": "Official sites Ember picked for a country not in sources.yaml (check the domain)",
     "state_media": "State media (what that government is saying, not verified fact)",
     "news": "Independent news (secondary)",
 }
@@ -67,6 +68,7 @@ class Plan:
     key_players: list[str] = field(default_factory=list)
     queries: list[str] = field(default_factory=list)
     native_queries: dict[str, list[str]] = field(default_factory=dict)
+    extra_countries: list[dict] = field(default_factory=list)  # not in sources.yaml
 
 
 def _load_sources() -> dict:
@@ -111,6 +113,8 @@ class ResearchDesk:
         plan = await self._plan(question)
         entries = self._entries_for(plan)
         log = [f"regions/topics: {', '.join(plan.regions + plan.topics) or 'none matched'}"]
+        if plan.extra_countries:
+            log.append("Ember-picked sites for: " + ", ".join(c["name"] for c in plan.extra_countries))
 
         notes: list[Note] = []
         posts = await self._own_words(entries, plan, text, rules)
@@ -118,12 +122,15 @@ class ResearchDesk:
         leads: list[Lead] = []
         leads += self._resolution_leads(question)
         leads += await self._site_leads(entries, plan, "primary", "official", per_domain=2)
+        if plan.extra_countries:
+            guessed = [{"primary": c["domains"]} for c in plan.extra_countries]
+            leads += await self._site_leads(guessed, plan, "primary", "official_guess", per_domain=2)
         leads += await self._site_leads(entries, plan, "state_media", "state_media", per_domain=1)
         leads += await self._news_leads(entries, plan)
 
         seen: set[str] = set()
         opened = 0
-        for lead in leads:
+        for lead in self._prioritize(leads):
             if opened >= self.max_pages or time.monotonic() > deadline:
                 log.append(f"stopped at {opened} pages (time or page budget)")
                 break
@@ -139,6 +146,21 @@ class ResearchDesk:
         log.append(f"opened {opened} pages, kept {len(notes)}, {minutes_used:.1f} min")
         logger.info(f"Research desk for {question.page_url}: {'; '.join(log)}")
         return self._brief(outside_view, plan, posts, notes, log)
+
+    # Share of the page budget each kind of source gets on the first pass, so
+    # a long list of official sites can't crowd out state media and news
+    # entirely. Leftover budget then goes down the list in priority order.
+    QUOTAS = {"resolution": 4, "official": 6, "official_guess": 2, "state_media": 2, "news": 2}
+
+    def _prioritize(self, leads: list[Lead]) -> list[Lead]:
+        first, rest, used = [], [], {}
+        for lead in leads:
+            if used.get(lead.tier, 0) < self.QUOTAS.get(lead.tier, 2):
+                used[lead.tier] = used.get(lead.tier, 0) + 1
+                first.append(lead)
+            else:
+                rest.append(lead)
+        return first + rest
 
     # --------------------------------------------------------- 0. outside view
     async def _outside_view(self, question) -> str:
@@ -178,8 +200,10 @@ Return:
 {{"entries": ["key", ...],
   "key_players": ["the people or institutions whose decisions or statements decide this", ...],
   "queries": ["2-3 short English search queries aimed at official statements, data or documents, not opinion"],
-  "native_queries": {{"<language code>": ["the same queries translated, in that script"]}}}}
-Only use language codes from: {', '.join(languages)}, and only for the regions you picked."""
+  "native_queries": {{"<ISO 639-1 language code>": ["the same queries translated, in that script"]}},
+  "other_countries": [{{"name": "...", "languages": ["ISO code"], "official_domains": ["government, ministry, central bank or statistics office domains, e.g. kantei.go.jp"]}}]}}
+Give native_queries for every non-English language of the countries involved (listed entries use: {', '.join(languages)}).
+Use other_countries only for countries central to the question that none of the listed entries cover; give only domains you are confident exist."""
         plan = Plan()
         try:
             data = _first_json(await self.llm.invoke(prompt))
@@ -199,12 +223,22 @@ Only use language codes from: {', '.join(languages)}, and only for the regions y
         plan.queries = [str(q)[:200] for q in data.get("queries", [])][:3] or [
             question.question_text[:200]
         ]
+        for country in data.get("other_countries", []) or []:
+            if isinstance(country, dict) and country.get("official_domains"):
+                domains = [
+                    str(d).strip().lower().removeprefix("https://").removeprefix("www.").split("/")[0]
+                    for d in country["official_domains"]
+                ]
+                plan.extra_countries.append(
+                    {"name": str(country.get("name", "")), "domains": [d for d in domains if "." in d][:5]}
+                )
+        plan.extra_countries = plan.extra_countries[:2]
         native = data.get("native_queries") or {}
         if isinstance(native, dict):
             plan.native_queries = {
-                lang: [str(q)[:200] for q in qs][:2]
-                for lang, qs in native.items()
-                if isinstance(qs, list)
+                str(lang)[:5]: [str(q)[:200] for q in qs][:2]
+                for lang, qs in list(native.items())[:4]
+                if isinstance(qs, list) and str(lang).lower() != "en"
             }
         return plan
 
