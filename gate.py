@@ -37,8 +37,9 @@ def unforecasted_open_questions(tournament: str, token: str) -> list[str]:
         for q in questions:
             if q.get("status", "open") != "open":
                 continue
-            latest = (q.get("my_forecasts") or {}).get("latest")
-            if not latest:
+            mine = q.get("my_forecasts") or {}
+            # "latest" can be empty right after posting; any history counts.
+            if not mine.get("latest") and not mine.get("history"):
                 missing.append(f"{tournament}: {post.get('title', post['id'])}")
     return missing
 

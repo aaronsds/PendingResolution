@@ -99,8 +99,8 @@ def html_to_text(page: str, limit: int = 12_000) -> tuple[str, str]:
         pass
     text = "".join(parser.parts)
     lines = [re.sub(r"[ \t ]+", " ", line).strip() for line in text.splitlines()]
-    # Keep lines that look like prose; menus and button labels are short.
-    kept = [line for line in lines if len(line) > 40]
+    # Keep lines that look like prose or table rows; menus and button labels are short.
+    kept = [line for line in lines if len(line) > 25]
     return parser.title.strip(), "\n".join(kept)[:limit]
 
 

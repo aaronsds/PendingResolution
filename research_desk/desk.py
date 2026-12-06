@@ -69,6 +69,7 @@ class Plan:
     queries: list[str] = field(default_factory=list)
     native_queries: dict[str, list[str]] = field(default_factory=dict)
     extra_countries: list[dict] = field(default_factory=list)  # not in sources.yaml
+    data_sources: list[str] = field(default_factory=list)  # Ember's guesses at the resolution data page
 
 
 def _load_sources() -> dict:
@@ -99,7 +100,7 @@ class ResearchDesk:
             searxng_url or os.getenv("SEARXNG_URL") or "http://127.0.0.1:31337"
         ).rstrip("/")
         self.minutes = float(minutes or os.getenv("BOT_RESEARCH_MINUTES") or 12)
-        self.max_pages = int(max_pages or os.getenv("BOT_RESEARCH_PAGES") or 12)
+        self.max_pages = int(max_pages or os.getenv("BOT_RESEARCH_PAGES") or 16)
         self.sources = _load_sources()
 
     # ------------------------------------------------------------------ main
@@ -121,6 +122,8 @@ class ResearchDesk:
 
         leads: list[Lead] = []
         leads += self._resolution_leads(question)
+        leads += [Lead("resolution", u, "Ember's pick for the data source") for u in plan.data_sources]
+        leads += await self._broad_leads(entries, plan)
         leads += await self._site_leads(entries, plan, "primary", "official", per_domain=2)
         if plan.extra_countries:
             guessed = [{"primary": c["domains"]} for c in plan.extra_countries]
@@ -201,6 +204,7 @@ Return:
   "key_players": ["the people or institutions whose decisions or statements decide this", ...],
   "queries": ["2-3 short English search queries aimed at official statements, data or documents, not opinion"],
   "native_queries": {{"<ISO 639-1 language code>": ["the same queries translated, in that script"]}},
+  "data_sources": ["full URLs of the pages that publish the exact data or decision this resolves on, if you know them (e.g. a pollster's results table, a statistics office release page, a court docket)"],
   "other_countries": [{{"name": "...", "languages": ["ISO code"], "official_domains": ["government, ministry, central bank or statistics office domains, e.g. kantei.go.jp"]}}]}}
 Give native_queries for every non-English language of the countries involved (listed entries use: {', '.join(languages)}).
 Use other_countries only for countries central to the question that none of the listed entries cover; give only domains you are confident exist."""
@@ -233,6 +237,9 @@ Use other_countries only for countries central to the question that none of the 
                     {"name": str(country.get("name", "")), "domains": [d for d in domains if "." in d][:5]}
                 )
         plan.extra_countries = plan.extra_countries[:2]
+        plan.data_sources = [
+            str(u) for u in (data.get("data_sources") or []) if str(u).startswith("http")
+        ][:3]
         native = data.get("native_queries") or {}
         if isinstance(native, dict):
             plan.native_queries = {
@@ -363,6 +370,31 @@ Use other_countries only for countries central to the question that none of the 
                             break
         return leads
 
+    async def _broad_leads(self, entries, plan: Plan) -> list[Lead]:
+        """Plain searches (English and local languages), sorted by who published
+        each result. Doesn't depend on the search engines honouring site:."""
+        primary = {d for e in entries for d in (e.get("primary") or [])}
+        primary |= {d for c in plan.extra_countries for d in c["domains"]}
+        state = {d for e in entries for d in (e.get("state_media") or [])}
+        searches = [(q, "", "general") for q in plan.queries[:2]] + [(plan.queries[0], "", "news")]
+        searches += [(qs[0], lang, "general") for lang, qs in plan.native_queries.items() if qs]
+        leads: list[Lead] = []
+        for query, lang, category in searches:
+            for result in (await self._search(query, categories=category, language=lang))[:8]:
+                url = result.get("url", "")
+                host = urllib.parse.urlsplit(url).netloc.lower()
+                hint = f"{result.get('title', '')}: {result.get('content', '')}"[:400]
+                if any(host == d or host.endswith("." + d) for d in primary) or re.search(
+                    r"\.(gov|gob|gouv|go|govt|mil)(\.[a-z]{2})?$|\.gov\.[a-z]{2}$|(^|\.)(un|europa|who|imf|nato)\.(org|int|eu)$",
+                    host,
+                ):
+                    leads.append(Lead("official", url, hint))
+                elif any(host == d or host.endswith("." + d) for d in state):
+                    leads.append(Lead("state_media", url, hint))
+                else:
+                    leads.append(Lead("news", url, hint))
+        return leads
+
     async def _news_leads(self, entries, plan: Plan) -> list[Lead]:
         leads = await self._site_leads(entries, plan, "media", "news", per_domain=1)
         if len(leads) < 3:  # nothing from the listed outlets: plain news search
@@ -375,17 +407,28 @@ Use other_countries only for countries central to the question that none of the 
         try:
             final_url, content_type, body = await asyncio.to_thread(fetch.get, lead.url)
         except Exception as error:
-            logger.info(f"skip {lead.url}: {error}")
-            return None
+            logger.info(f"desk: can't open {lead.url} ({error})")
+            return self._snippet_note(lead)
         if "html" in content_type or body.lstrip().startswith("<"):
             title, text = fetch.html_to_text(body)
         elif "json" in content_type or "text" in content_type or "csv" in content_type:
             title, text = final_url, body[:12_000]
         else:
-            return None  # PDFs and binaries: not read yet
+            logger.info(f"desk: skipped {final_url} ({content_type or 'unknown type'})")
+            return self._snippet_note(lead)
         if len(text) < 200:
+            logger.info(f"desk: {final_url} had only {len(text)} chars of text (likely built by JavaScript)")
+            return self._snippet_note(lead)
+        note = await self._extract(lead.tier, final_url, title, text, question_text, rules)
+        logger.info(f"desk: read {final_url} ({len(text)} chars) -> {'kept' if note else 'nothing relevant'}")
+        return note
+
+    @staticmethod
+    def _snippet_note(lead: Lead) -> Note | None:
+        """Sites like Reuters and AP refuse bots; their search preview is still worth a line."""
+        if len(lead.hint) < 80 or lead.tier == "resolution":
             return None
-        return await self._extract(lead.tier, final_url, title, text, question_text, rules)
+        return Note(lead.tier, lead.url, "(search preview only; page couldn't be opened)", lead.hint)
 
     async def _extract(self, tier, url, title, text, question_text, rules) -> Note | None:
         final_url = url
