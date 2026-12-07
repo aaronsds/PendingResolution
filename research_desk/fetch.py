@@ -9,6 +9,7 @@ import html
 import ipaddress
 import re
 import socket
+import ssl
 import urllib.parse
 import urllib.request
 from html.parser import HTMLParser
@@ -42,7 +43,20 @@ class _SafeRedirects(urllib.request.HTTPRedirectHandler):
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
-_opener = urllib.request.build_opener(_SafeRedirects)
+def _ssl_context() -> ssl.SSLContext:
+    # uv's standalone Python doesn't read the macOS keychain, so some sites
+    # (e.g. the ECB) failed certificate checks. Use certifi's CA bundle.
+    try:
+        import certifi
+
+        return ssl.create_default_context(cafile=certifi.where())
+    except Exception:
+        return ssl.create_default_context()
+
+
+_opener = urllib.request.build_opener(
+    _SafeRedirects, urllib.request.HTTPSHandler(context=_ssl_context())
+)
 
 
 def get(url: str, accept: str = "text/html,*/*") -> tuple[str, str, str]:
