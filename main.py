@@ -46,6 +46,16 @@ from integrations.keenable_searcher import KeenableSearcher
 from integrations.searxng_searcher import SearxngSearcher
 from research_desk import ResearchDesk
 
+
+def _lessons() -> str:
+    """Bullet lines from research_desk/lessons.md (editable), included in every forecast prompt."""
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "research_desk", "lessons.md")
+    try:
+        with open(path, encoding="utf-8") as f:
+            return "\n".join(l.strip() for l in f if l.strip().startswith("- "))
+    except OSError:
+        return ""
+
 dotenv.load_dotenv()
 logger = logging.getLogger(__name__)
 
@@ -271,6 +281,9 @@ class FallTemplateBot2026(ForecastBot):
             Start from the outside view (base rate) above and move away from it only as far as the evidence justifies.
             Weigh the resolution source and the key players' own words above state media and news; state media tells you what that government claims, not what is true.
 
+            Lessons from resolved questions:
+            {_lessons()}
+
             Today is {datetime.now().strftime("%Y-%m-%d")}.
 
             Before answering you write:
@@ -309,8 +322,8 @@ class FallTemplateBot2026(ForecastBot):
             additional_instructions=parsing_instructions,
         )
         # Keep away from 0% and 100%: one confident miss costs more than the
-        # sharpness gains (top bot makers clip to 2-98%). BOT_CLIP overrides.
-        clip = float(os.getenv("BOT_CLIP") or 0.02)
+        # sharpness gains (Summer 2026 bot makers recommend 3-97%). BOT_CLIP overrides.
+        clip = float(os.getenv("BOT_CLIP") or 0.03)
         decimal_pred = max(clip, min(1 - clip, binary_prediction.prediction_in_decimal))
 
         logger.info(
@@ -346,6 +359,9 @@ class FallTemplateBot2026(ForecastBot):
 
             Start from the outside view (base rate) above and move away from it only as far as the evidence justifies.
             Weigh the resolution source and the key players' own words above state media and news; state media tells you what that government claims, not what is true.
+
+            Lessons from resolved questions:
+            {_lessons()}
 
             Today is {datetime.now().strftime("%Y-%m-%d")}.
 
@@ -427,6 +443,9 @@ class FallTemplateBot2026(ForecastBot):
 
             Start from the outside view (base rate) above and move away from it only as far as the evidence justifies.
             Weigh the resolution source and the key players' own words above state media and news; state media tells you what that government claims, not what is true.
+
+            Lessons from resolved questions:
+            {_lessons()}
 
             Today is {datetime.now().strftime("%Y-%m-%d")}.
 
@@ -524,6 +543,9 @@ class FallTemplateBot2026(ForecastBot):
 
             Start from the outside view (base rate) above and move away from it only as far as the evidence justifies.
             Weigh the resolution source and the key players' own words above state media and news; state media tells you what that government claims, not what is true.
+
+            Lessons from resolved questions:
+            {_lessons()}
 
             Today is {datetime.now().strftime("%Y-%m-%d")}.
 

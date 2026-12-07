@@ -36,6 +36,12 @@ This tutorial shows you how to set up our template bot so you can start forecast
 If you run into trouble, reach out to `ben [at] metaculus [.com]`
 
 
+
+### Learning from resolved questions
+- `research_desk/lessons.md`: short lessons that go into every forecast prompt. Edit it like `sources.yaml`.
+- `tools/postmortem.py`: run it on the Mac once questions resolve. It compares our last forecast with each outcome, checks whether we lean toward Yes too often, and checks whether our numeric ranges are too narrow or too wide. It needs no AI:
+  `METACULUS_TOKEN=$(security find-generic-password -s metaculus-bot-token -w) python3 tools/postmortem.py`
+
 ## Quick start -> Fork and use Github Actions
 The easiest way to use this repo is to fork it, paste in two API keys, and click "Run workflow". After that, the bot will keep forecasting on new questions automatically every 20 minutes — no local setup needed.
 
