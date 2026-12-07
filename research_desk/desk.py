@@ -20,6 +20,7 @@ material apart so the forecaster can weigh them differently.
 from __future__ import annotations
 
 import asyncio
+import datetime
 import json
 import logging
 import os
@@ -172,6 +173,13 @@ Name the best reference class (similar past situations), say roughly how often t
 outcome happened in that class over a comparable time window, and give a base-rate
 estimate. Use only general knowledge, no current news. Under 120 words.
 
+Match the reference class to the time left. If the question resolves within weeks or
+a few months on a market price, index, poll average or other running number, the
+reference class is "where it is now plus typical moves over that many days", NOT its
+long-run history; say so, and say that the current value must be looked up.
+
+Today is {datetime.date.today().isoformat()}.
+
 Question: {question.question_text}
 Resolution: {question.resolution_criteria}"""
         try:
@@ -204,7 +212,7 @@ Return:
   "key_players": ["the people or institutions whose decisions or statements decide this", ...],
   "queries": ["2-3 short English search queries aimed at official statements, data or documents, not opinion"],
   "native_queries": {{"<ISO 639-1 language code>": ["the same queries translated, in that script"]}},
-  "data_sources": ["full URLs of the pages that publish the exact data or decision this resolves on, if you know them (e.g. a pollster's results table, a statistics office release page, a court docket)"],
+  "data_sources": ["full URLs of the pages that publish the exact data or decision this resolves on, and for running numbers a page showing today's value (e.g. a pollster's results table, a statistics office release page, a market quote page, a court docket)"],
   "other_countries": [{{"name": "...", "languages": ["ISO code"], "official_domains": ["government, ministry, central bank or statistics office domains, e.g. kantei.go.jp"]}}]}}
 Give native_queries for every non-English language of the countries involved (listed entries use: {', '.join(languages)}).
 Use other_countries only for countries central to the question that none of the listed entries cover; give only domains you are confident exist."""

@@ -800,9 +800,29 @@ class EmberLlm(GeneralLlm):
     _locks: dict[int, asyncio.Semaphore] = {}
     max_parallel = int(os.getenv("EMBER_MAX_PARALLEL") or 1)
 
+    # Ember gave 5 identical answers to the same prompt (Italian yield,
+    # 2026-12-06), so repeats bought nothing. Each forecast now gets a
+    # different analyst angle, which is where ensembles get their value.
+    PERSPECTIVES = [
+        "Analyst angle for this pass: anchor hard on the current value or status quo and the base rate; demand strong evidence to move.",
+        "Analyst angle for this pass: focus on the most recent primary-source evidence and the trend it shows.",
+        "Analyst angle for this pass: argue the case for the outcome most people would NOT expect, then settle on a calibrated number.",
+        "Analyst angle for this pass: think like a quant: typical size of moves over this exact time horizon, and how wide the range must be.",
+        "Analyst angle for this pass: list what would have to happen for each outcome and how likely each step is.",
+    ]
+    _turn = 0
+
+    def __init__(self, *args, perspectives: bool = False, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.perspectives = perspectives
+
     async def _mockable_direct_call_to_model(self, prompt):  # type: ignore[override]
         loop_id = id(asyncio.get_running_loop())
         lock = EmberLlm._locks.setdefault(loop_id, asyncio.Semaphore(self.max_parallel))
+        if self.perspectives and isinstance(prompt, str):
+            angle = EmberLlm.PERSPECTIVES[EmberLlm._turn % len(EmberLlm.PERSPECTIVES)]
+            EmberLlm._turn += 1
+            prompt = f"{prompt}\n\n{angle}"
         async with lock:
             return await super()._mockable_direct_call_to_model(prompt)
 
@@ -826,6 +846,7 @@ def ember_llms() -> dict[str, str | GeneralLlm]:
     # off for the quick reformatting/summarizing jobs.
     thinker = EmberLlm(
         model=model,
+        perspectives=True,
         temperature=0.6,
         timeout=900,
         max_tokens=12288,  # thinking is written into the answer, so leave room
@@ -881,12 +902,16 @@ if __name__ == "__main__":
     # uncomment and edit to pin specific models.
     template_bot = FallTemplateBot2026(
         research_reports_per_question=1,
-        predictions_per_research_report=int(os.getenv("BOT_PREDICTIONS") or 5),
+        predictions_per_research_report=int(
+            os.getenv("BOT_PREDICTIONS") or (3 if os.getenv("BOT_BACKEND") == "ember" else 5)
+        ),
         use_research_summary_to_forecast=False,
         publish_reports_to_metaculus=publish_to_metaculus,
         folder_to_save_reports_to=None,
         skip_previously_forecasted_questions=True,
-        extra_metadata_in_explanation=True,
+        # Off: it pasted the full model config (local URLs included) into
+        # every public comment and doubled their length.
+        extra_metadata_in_explanation=False,
         llms=llm_overrides_from_env(),
         # llms={
         #     "default": GeneralLlm(
