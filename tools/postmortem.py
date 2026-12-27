@@ -17,6 +17,7 @@ import math
 import os
 import sys
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 
@@ -33,15 +34,28 @@ def get(path: str, **params) -> dict:
 
 
 def resolved_posts(tournament: str):
-    offset = 0
+    """Resolved posts with full detail. The list endpoint leaves out outcomes and
+    our forecasts, so list ids first, then fetch each post (rate-limited)."""
+    ids, offset = [], 0
     while True:
         page = get("/posts/", tournaments=tournament, statuses="resolved",
                    limit=100, offset=offset)
-        yield from page.get("results", [])
-        if not page.get("next"):
-            return
+        results = page.get("results", [])
+        ids += [p["id"] for p in results]
+        if not results or not page.get("next") or len(results) < 100:
+            break
         offset += 100
-        time.sleep(1)
+        time.sleep(2)
+    for post_id in ids:
+        for attempt in range(4):
+            try:
+                yield get(f"/posts/{post_id}/")
+                break
+            except urllib.error.HTTPError as e:
+                if e.code != 429:
+                    raise
+                time.sleep(15 * (attempt + 1))
+        time.sleep(1.3)  # Metaculus allows about 8 requests per 10 seconds
 
 
 def questions_of(post: dict):
