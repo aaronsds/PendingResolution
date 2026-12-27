@@ -149,7 +149,16 @@ class ResearchDesk:
         minutes_used = (time.monotonic() - started) / 60
         log.append(f"opened {opened} pages, kept {len(notes)}, {minutes_used:.1f} min")
         logger.info(f"Research desk for {question.page_url}: {'; '.join(log)}")
-        return self._brief(outside_view, plan, posts, notes, log)
+        brief = self._brief(outside_view, plan, posts, notes, log)
+        if (os.getenv("BOT_MARKETS") or "off") == "on":
+            try:
+                from integrations.markets import market_brief
+                markets = await asyncio.to_thread(market_brief, question.question_text)
+                if markets:
+                    brief += "\n\n" + markets
+            except Exception as error:
+                logger.info(f"desk: market check failed ({str(error)[:120]})")
+        return brief
 
     # Share of the page budget each kind of source gets on the first pass, so
     # a long list of official sites can't crowd out state media and news

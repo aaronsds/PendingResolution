@@ -21,7 +21,8 @@ import critic  # noqa: E402
 
 DATA = os.path.expanduser("~/AI/pendingresolution-data")
 IN = os.path.join(DATA, "resolved.jsonl")
-OUT = os.path.join(DATA, "critic_replay.jsonl")
+MARKETS = "--markets" in sys.argv
+OUT = os.path.join(DATA, "critic_markets_replay.jsonl" if MARKETS else "critic_replay.jsonl")
 BRAIN = os.getenv("EMBER_BRAIN_URL", "http://127.0.0.1:31339/v1/chat/completions")
 MODEL = os.getenv("EMBER_BRAIN_MODEL", "mlx-community/Qwen3.5-122B-A10B-4bit")
 
@@ -57,6 +58,14 @@ def _ember(prompt: str) -> str:
     return (msg.get("content") or "") + "\n" + (msg.get("reasoning_content") or "")
 
 
+def _ts(s):
+    from datetime import datetime
+    try:
+        return datetime.fromisoformat(str(s).replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        return None
+
+
 def ls(p, y):
     p = min(max(p, 0.001), 0.999)
     return math.log2(p if y else 1 - p) + 1
@@ -81,7 +90,25 @@ def main():
         details = f"{r.get('description') or ''}\n\nResolution criteria: {r.get('resolution_criteria') or ''}\n\n{r.get('fine_print') or ''}"
         # Present the forecast date as "today" so the critic reasons from that point in time.
         prompt = critic.critic_prompt(r["title"], details, r["comment"], team)
-        day = (r.get("forecast_time") or "")[:10]
+        if MARKETS:
+            from integrations.markets import market_brief
+            at = r.get("forecast_time")
+            at = at if isinstance(at, (int, float)) else _ts(at)
+            try:
+                block = market_brief(r["title"], at=at) if at else ""
+            except Exception as e:
+                block = ""
+                print(f"market lookup failed on {r['question_id']}: {e}")
+            if not block:
+                print(f"{r['question_id']}: no matching market; skipped")
+                continue
+            prompt = prompt.replace("Their probabilities of Yes:", block + "\n\nTheir probabilities of Yes:")
+        ft = r.get("forecast_time")
+        if isinstance(ft, (int, float)):
+            from datetime import datetime, timezone
+            day = datetime.fromtimestamp(ft, timezone.utc).strftime("%Y-%m-%d")
+        else:
+            day = (ft or "")[:10]
         if day:
             prompt = re.sub(r"Today is \d{4}-\d\d-\d\d\.", f"Today is {day}.", prompt)
         t0 = time.time()
