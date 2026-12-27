@@ -22,6 +22,14 @@ import postmortem as pm  # noqa: E402
 OUT = os.path.expanduser(os.getenv("EXPORT_PATH", "~/AI/pendingresolution-data/resolved.jsonl"))
 
 
+def iso(value):
+    """Metaculus gives forecast times as Unix seconds; store them as ISO text."""
+    from datetime import datetime, timezone
+    if isinstance(value, (int, float)):
+        return datetime.fromtimestamp(value, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return value
+
+
 def my_comment(post_id: int, user_id: int) -> str:
     for attempt in range(4):
         try:
@@ -58,7 +66,7 @@ def main() -> None:
                         "resolution": q.get("resolution"),
                         "description": q.get("description"), "resolution_criteria": q.get("resolution_criteria"),
                         "fine_print": q.get("fine_print"),
-                        "forecast_time": f.get("start_time"), "forecast": f,
+                        "forecast_time": iso(f.get("start_time")), "forecast": f,
                         "score_data": mine.get("score_data"),
                         "comment": my_comment(post["id"], me),
                     }

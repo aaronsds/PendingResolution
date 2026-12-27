@@ -35,6 +35,7 @@ LOCK = os.path.expanduser("~/Library/Caches/metaculus-bot.lock")
 def ember(prompt: str, thinking: bool = True) -> str:
     """Take the live bot's run lock around each call, so Ember never gets two
     requests at once (the live bot skips a turn and retries in 30 minutes)."""
+    _wait_for_live_bot()
     while True:
         try:
             os.mkdir(LOCK)
@@ -45,6 +46,23 @@ def ember(prompt: str, thinking: bool = True) -> str:
         return _ember(prompt, thinking)
     finally:
         os.rmdir(LOCK)
+
+
+def _wait_for_live_bot():
+    """Live forecasts come first: while any open tournament question still lacks
+    our forecast, leave Ember to the bot (it runs every 30 minutes)."""
+    if not os.getenv("METACULUS_TOKEN"):
+        return
+    import gate  # repo root is on sys.path
+    while True:
+        try:
+            missing = [m for t in ("33121", "minibench") for m in gate.unforecasted_open_questions(t, os.environ["METACULUS_TOKEN"])]
+        except Exception:
+            return
+        if not missing:
+            return
+        print(f"live questions waiting ({len(missing)}); pausing the replay 10 min", flush=True)
+        time.sleep(600)
 
 
 def _ember(prompt: str, thinking: bool = True) -> str:

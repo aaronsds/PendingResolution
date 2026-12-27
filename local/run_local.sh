@@ -19,6 +19,9 @@ git pull --ff-only --quiet >> "$LOG" 2>&1 || say "git pull failed; running the c
 METACULUS_TOKEN="$(security find-generic-password -s metaculus-bot-token -w 2>/dev/null)"
 if [ -z "$METACULUS_TOKEN" ]; then say "no Keychain item metaculus-bot-token; run local/install.sh"; exit 1; fi
 export METACULUS_TOKEN BOT_BACKEND=ember
+# Yes/no calibration (2026-12-27): fitted +0.46 log-odds on 31 resolved questions;
+# we use half, because lessons.md pushes the same way. Re-fit with tools/calibrate.py.
+export BOT_LOGIT_SHIFT="${BOT_LOGIT_SHIFT:-0.23}"
 
 # 3. Nothing to do? Stop before touching Ember (one small HTTP call).
 if [ "$MODE" = "live" ]; then
