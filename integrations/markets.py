@@ -37,7 +37,13 @@ def _overlap(a: str, b: str) -> float:
 
 
 def _query(title: str) -> str:
-    return " ".join(list(_words(title))[:6])
+    """The first six content words, in title order (stable between runs)."""
+    seen, out = set(), []
+    for w in re.findall(r"[a-z0-9]+", title.lower()):
+        if len(w) >= 3 and w not in STOP and w not in seen:
+            seen.add(w)
+            out.append(w)
+    return " ".join(out[:6])
 
 
 def polymarket(title: str, at: float | None = None) -> list[dict]:

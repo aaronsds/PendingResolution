@@ -278,6 +278,13 @@ class FallTemplateBot2026(ForecastBot):
             )
             text = await self.get_llm("default", "llm").invoke(prompt)
             value = critic_mod.parse_probability(text)
+            if value is None:  # thinking ran out of room: one retry with thinking off
+                token = _USE_QUICK_FORECASTER.set(True)
+                try:
+                    text = await self.get_llm("default", "llm").invoke(prompt)
+                finally:
+                    _USE_QUICK_FORECASTER.reset(token)
+                value = critic_mod.parse_probability(text)
             if value is None:
                 logger.warning(f"Critic gave no probability on {question.page_url}; using the team only")
                 return result

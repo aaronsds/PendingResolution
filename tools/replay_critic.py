@@ -29,6 +29,7 @@ BRAIN = os.getenv("EMBER_BRAIN_URL", "http://127.0.0.1:31339/v1/chat/completions
 MODEL = os.getenv("EMBER_BRAIN_MODEL", "mlx-community/Qwen3.5-122B-A10B-4bit")
 
 
+LAST = {}
 LOCK = os.path.expanduser("~/Library/Caches/metaculus-bot.lock")
 
 
@@ -68,14 +69,17 @@ def _wait_for_live_bot():
 def _ember(prompt: str, thinking: bool = True) -> str:
     body = json.dumps({
         "model": MODEL, "messages": [{"role": "user", "content": prompt}],
-        "temperature": 0.6 if thinking else 0.2, "max_tokens": 12288 if thinking else 2048,
+        "temperature": 0.6 if thinking else 0.2, "max_tokens": 20000 if thinking else 2048,
         "chat_template_kwargs": {"enable_thinking": thinking},
     }).encode()
     req = urllib.request.Request(BRAIN, data=body, headers={"Content-Type": "application/json",
                                                              "Authorization": "Bearer local"})
-    with urllib.request.urlopen(req, timeout=1200) as r:
-        msg = json.load(r)["choices"][0]["message"]
-    return (msg.get("content") or "") + "\n" + (msg.get("reasoning_content") or "")
+    with urllib.request.urlopen(req, timeout=1500) as r:
+        choice = json.load(r)["choices"][0]
+    msg = choice.get("message") or {}
+    LAST["finish_reason"] = choice.get("finish_reason")
+    # Thinking first, answer last, so the last "Probability:" is the final answer.
+    return (msg.get("reasoning_content") or "") + "\n" + (msg.get("content") or "")
 
 
 def _ts(s):
@@ -97,7 +101,8 @@ def main():
     if os.path.exists(OUT):
         for line in open(OUT, encoding="utf-8"):
             r = json.loads(line)
-            done[r["question_id"]] = r
+            if r.get("critic") is not None:
+                done[r["question_id"]] = r
     todo = []
     for line in open(IN, encoding="utf-8"):
         r = json.loads(line)
@@ -160,8 +165,17 @@ def main():
             print(f"Ember failed on {r['question_id']}: {e}")
             continue
         c = critic.parse_probability(text)
+        finish = LAST.get("finish_reason")
+        if c is None:  # same fallback as the live bot: one retry with thinking off
+            try:
+                text2 = ember(prompt, thinking=False)
+                c = critic.parse_probability(text2)
+                text += "\n[RETRY WITHOUT THINKING]\n" + text2
+            except Exception as e:
+                print(f"retry failed on {r['question_id']}: {e}")
         rec = {"question_id": r["question_id"], "title": r["title"], "posted": posted, "team": team,
-               "critic": c, "yes": str(r["resolution"]).lower() == "yes", "minutes": round((time.time() - t0) / 60, 1)}
+               "critic": c, "yes": str(r["resolution"]).lower() == "yes", "minutes": round((time.time() - t0) / 60, 1),
+               "finish_reason": finish, "tail": text[-3000:]}
         with open(OUT, "a", encoding="utf-8") as f:
             f.write(json.dumps(rec) + "\n")
         done[r["question_id"]] = rec
