@@ -98,6 +98,8 @@ def row(post: dict, q: dict) -> dict | None:
                 out["outcome_scaled"] = (x - a) / (b - a)
         except (TypeError, ValueError, KeyError):
             pass
+        if str(res) in ("above_upper_bound", "below_lower_bound"):
+            out["outcome_scaled"] = 1.01 if str(res) == "above_upper_bound" else -0.01
         if "outcome_scaled" in out and lo is not None and hi is not None:
             out["inside_iqr"] = lo <= out["outcome_scaled"] <= hi
     elif q.get("type") == "multiple_choice":

@@ -15,7 +15,7 @@ import urllib.parse
 import urllib.request
 
 UA = {"User-Agent": "forecast-bot/1.0"}
-STOP = {"will", "what", "which", "when", "before", "after", "than", "more", "less", "with", "from",
+STOP = {"the", "and", "for", "are", "any", "its", "will", "what", "which", "when", "before", "after", "than", "more", "less", "with", "from",
         "that", "this", "have", "been", "being", "there", "their", "into", "over", "under", "least",
         "most", "between", "2025", "2026", "2027", "january", "february", "march", "april", "june",
         "july", "august", "september", "october", "november", "december"}
