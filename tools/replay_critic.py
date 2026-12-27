@@ -22,7 +22,9 @@ import critic  # noqa: E402
 DATA = os.path.expanduser("~/AI/pendingresolution-data")
 IN = os.path.join(DATA, "resolved.jsonl")
 MARKETS = "--markets" in sys.argv
-OUT = os.path.join(DATA, "critic_markets_replay.jsonl" if MARKETS else "critic_replay.jsonl")
+PEOPLE = "--people" in sys.argv
+OUT = os.path.join(DATA, "critic_markets_replay.jsonl" if MARKETS else
+                   "critic_people_replay.jsonl" if PEOPLE else "critic_replay.jsonl")
 BRAIN = os.getenv("EMBER_BRAIN_URL", "http://127.0.0.1:31339/v1/chat/completions")
 MODEL = os.getenv("EMBER_BRAIN_MODEL", "mlx-community/Qwen3.5-122B-A10B-4bit")
 
@@ -30,7 +32,7 @@ MODEL = os.getenv("EMBER_BRAIN_MODEL", "mlx-community/Qwen3.5-122B-A10B-4bit")
 LOCK = os.path.expanduser("~/Library/Caches/metaculus-bot.lock")
 
 
-def ember(prompt: str) -> str:
+def ember(prompt: str, thinking: bool = True) -> str:
     """Take the live bot's run lock around each call, so Ember never gets two
     requests at once (the live bot skips a turn and retries in 30 minutes)."""
     while True:
@@ -40,16 +42,16 @@ def ember(prompt: str) -> str:
         except FileExistsError:
             time.sleep(60)
     try:
-        return _ember(prompt)
+        return _ember(prompt, thinking)
     finally:
         os.rmdir(LOCK)
 
 
-def _ember(prompt: str) -> str:
+def _ember(prompt: str, thinking: bool = True) -> str:
     body = json.dumps({
         "model": MODEL, "messages": [{"role": "user", "content": prompt}],
-        "temperature": 0.6, "max_tokens": 12288,
-        "chat_template_kwargs": {"enable_thinking": True},
+        "temperature": 0.6 if thinking else 0.2, "max_tokens": 12288 if thinking else 2048,
+        "chat_template_kwargs": {"enable_thinking": thinking},
     }).encode()
     req = urllib.request.Request(BRAIN, data=body, headers={"Content-Type": "application/json",
                                                              "Authorization": "Bearer local"})
@@ -101,6 +103,28 @@ def main():
                 print(f"market lookup failed on {r['question_id']}: {e}")
             if not block:
                 print(f"{r['question_id']}: no matching market; skipped")
+                continue
+            prompt = prompt.replace("Their probabilities of Yes:", block + "\n\nTheir probabilities of Yes:")
+        if PEOPLE:
+            import asyncio
+            from research_desk.people import people_brief
+
+            def quick(p):  # the map step uses Ember with thinking off, like the live desk
+                return ember(p, thinking=False)
+
+            async def ask(p):
+                return await asyncio.to_thread(quick, p)
+            try:
+                block, rec_p = asyncio.run(people_brief(ask, r["title"], details, cutoff=r.get("forecast_time"),
+                                                         key=f"replay-{r['question_id']}"))
+            except Exception as e:
+                block, rec_p = "", {}
+                print(f"people map failed on {r['question_id']}: {e}")
+            if not rec_p.get("few_deciders"):
+                print(f"{r['question_id']}: not a few-decider question; skipped")
+                continue
+            if not block or "No relevant posts" in block:
+                print(f"{r['question_id']}: few-decider, but no dated posts on verified accounts; skipped")
                 continue
             prompt = prompt.replace("Their probabilities of Yes:", block + "\n\nTheir probabilities of Yes:")
         ft = r.get("forecast_time")

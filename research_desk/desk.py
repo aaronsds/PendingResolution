@@ -150,6 +150,17 @@ class ResearchDesk:
         log.append(f"opened {opened} pages, kept {len(notes)}, {minutes_used:.1f} min")
         logger.info(f"Research desk for {question.page_url}: {'; '.join(log)}")
         brief = self._brief(outside_view, plan, posts, notes, log)
+        if (os.getenv("BOT_PEOPLE") or "off") == "on":
+            try:
+                from research_desk.people import people_brief
+                people, _ = await people_brief(
+                    self.llm.invoke, text, f"{question.background_info or ''}\n{rules}",
+                    key=str(getattr(question, "id_of_post", "") or ""),
+                )
+                if people:
+                    brief += "\n\n" + people
+            except Exception as error:
+                logger.info(f"desk: people map failed ({str(error)[:120]})")
         if (os.getenv("BOT_MARKETS") or "off") == "on":
             try:
                 from integrations.markets import market_brief
