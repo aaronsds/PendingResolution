@@ -56,6 +56,8 @@ def main() -> None:
                         "options": q.get("options"), "scaling": q.get("scaling"),
                         "open_time": q.get("open_time"), "close_time": q.get("actual_close_time") or q.get("scheduled_close_time"),
                         "resolution": q.get("resolution"),
+                        "description": q.get("description"), "resolution_criteria": q.get("resolution_criteria"),
+                        "fine_print": q.get("fine_print"),
                         "forecast_time": f.get("start_time"), "forecast": f,
                         "score_data": mine.get("score_data"),
                         "comment": my_comment(post["id"], me),

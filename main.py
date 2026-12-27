@@ -45,6 +45,7 @@ from forecasting_tools import (
 from integrations.keenable_searcher import KeenableSearcher
 from integrations.searxng_searcher import SearxngSearcher
 from research_desk import ResearchDesk
+import critic as critic_mod
 
 
 def _lessons() -> str:
@@ -252,6 +253,61 @@ class FallTemplateBot2026(ForecastBot):
 
     async def _run_forecast_on_date(self, question, research):
         return await self._with_quick_retry(self._run_forecast_on_date_once, question, research)
+
+    ##################################### CRITIC + CALIBRATION (yes/no) #####################################
+    # See critic.py. The critic's reasoning is added to the comment as an extra
+    # entry tagged CRITIC_TAG, and _aggregate_predictions leaves it out of the
+    # team median and combines it as BOT_CRITIC_MODE says (default: mean).
+
+    CRITIC_TAG = "CRITIC REVIEW"
+
+    async def _research_and_make_predictions(self, question):
+        result = await super()._research_and_make_predictions(question)
+        if not isinstance(question, BinaryQuestion) or (os.getenv("BOT_CRITIC") or "off") != "on":
+            return result
+        try:
+            team = [p.prediction_value for p in result.predictions]
+            reasoning = "\n\n".join(
+                f"--- Forecaster {i + 1} ({p.prediction_value:.0%}) ---\n{p.reasoning[-6000:]}"
+                for i, p in enumerate(result.predictions)
+            )
+            details = f"{question.question_text}\n\nResolution criteria: {question.resolution_criteria}\n\n{question.fine_print or ''}"
+            prompt = critic_mod.critic_prompt(
+                question.question_text, details,
+                f"RESEARCH:\n{result.summary_report or result.research_report}\n\n{reasoning}", team,
+            )
+            text = await self.get_llm("default", "llm").invoke(prompt)
+            value = critic_mod.parse_probability(text)
+            if value is None:
+                logger.warning(f"Critic gave no probability on {question.page_url}; using the team only")
+                return result
+            clip = float(os.getenv("BOT_CLIP") or 0.03)
+            value = max(clip, min(1 - clip, value))
+            logger.info(f"Critic on {question.page_url}: team {team} -> critic {value}")
+            if not hasattr(self, "_last_critic"):
+                self._last_critic = {}
+            self._last_critic[question.page_url] = value
+            result.predictions.append(
+                ReasonedPrediction(prediction_value=value, reasoning=f"{self.CRITIC_TAG}\n{text}")
+            )
+        except Exception as error:  # the critic must never cost us the question
+            logger.warning(f"Critic failed on {question.page_url}: {str(error)[:200]}")
+        return result
+
+    async def _aggregate_predictions(self, predictions, question):
+        if not isinstance(question, BinaryQuestion):
+            return await super()._aggregate_predictions(predictions, question)
+        # predictions here are bare values; the critic's is the one we appended last
+        # per research report. With one research report (our setting) that is the
+        # last value when a critic ran.
+        critic_value = self._last_critic.get(question.page_url) if hasattr(self, "_last_critic") else None
+        team = list(predictions)
+        if critic_value is not None and team and team[-1] == critic_value:
+            team = team[:-1]
+        value = critic_mod.combine(team, critic_value)
+        value = critic_mod.shift(value)
+        clip = float(os.getenv("BOT_CLIP") or 0.03)
+        return max(clip, min(1 - clip, value))
 
     ##################################### BINARY QUESTIONS #####################################
 
