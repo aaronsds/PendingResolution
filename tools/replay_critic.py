@@ -26,7 +26,25 @@ BRAIN = os.getenv("EMBER_BRAIN_URL", "http://127.0.0.1:31339/v1/chat/completions
 MODEL = os.getenv("EMBER_BRAIN_MODEL", "mlx-community/Qwen3.5-122B-A10B-4bit")
 
 
+LOCK = os.path.expanduser("~/Library/Caches/metaculus-bot.lock")
+
+
 def ember(prompt: str) -> str:
+    """Take the live bot's run lock around each call, so Ember never gets two
+    requests at once (the live bot skips a turn and retries in 30 minutes)."""
+    while True:
+        try:
+            os.mkdir(LOCK)
+            break
+        except FileExistsError:
+            time.sleep(60)
+    try:
+        return _ember(prompt)
+    finally:
+        os.rmdir(LOCK)
+
+
+def _ember(prompt: str) -> str:
     body = json.dumps({
         "model": MODEL, "messages": [{"role": "user", "content": prompt}],
         "temperature": 0.6, "max_tokens": 12288,
