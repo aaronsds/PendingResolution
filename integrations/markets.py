@@ -172,7 +172,7 @@ def _conflicts(title: str, market_q: str) -> bool:
     return False
 
 
-def market_brief(title: str, at: float | None = None, min_match: float = 0.25) -> str:
+def market_brief(title: str, at: float | None = None, min_match: float = 0.35) -> str:
     found = []
     for fn in (polymarket, manifold):
         try:

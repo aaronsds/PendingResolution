@@ -192,8 +192,24 @@ class ResearchDesk:
     # entirely. Leftover budget then goes down the list in priority order.
     QUOTAS = {"resolution": 4, "official": 6, "official_guess": 2, "state_media": 2, "news": 2}
 
+    # People-search sites and personal profiles: never useful for a forecast, and
+    # Shoshin's rule is no lookups of private individuals. They also burn the page budget.
+    JUNK = re.compile(
+        r"(^|\.)(whitepages|spokeo|beenverified|truepeoplesearch|fastpeoplesearch|peoplefinders|"
+        r"radaris|mylife|intelius|instantcheckmate|zabasearch|411|pipl|clustrmaps|"
+        r"pinterest|etsy|amazon|ebay|aliexpress|temu)\.[a-z.]+$"
+    )
+
+    def _is_junk(self, url: str) -> bool:
+        parsed = urllib.parse.urlparse(url)
+        host = (parsed.hostname or "").lower()
+        if self.JUNK.search(host):
+            return True
+        return host.endswith("linkedin.com") and parsed.path.startswith(("/in/", "/pub/"))
+
     def _prioritize(self, leads: list[Lead]) -> list[Lead]:
         first, rest, used = [], [], {}
+        leads = [lead for lead in leads if not self._is_junk(lead.url)]
         for lead in leads:
             if used.get(lead.tier, 0) < self.QUOTAS.get(lead.tier, 2):
                 used[lead.tier] = used.get(lead.tier, 0) + 1
