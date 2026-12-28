@@ -92,7 +92,7 @@ def _wait_for_live_bot():
 def _ember(prompt: str, thinking: bool = True) -> str:
     body = json.dumps({
         "model": MODEL, "messages": [{"role": "user", "content": prompt}],
-        "temperature": 0.6 if thinking else 0.2, "max_tokens": 20000 if thinking else 2048,
+        "temperature": 0.6 if thinking else 0.2, "max_tokens": 12288 if thinking else 2048,
         "chat_template_kwargs": {"enable_thinking": thinking},
     }).encode()
     req = urllib.request.Request(BRAIN, data=body, headers={"Content-Type": "application/json",
