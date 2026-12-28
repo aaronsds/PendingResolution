@@ -91,8 +91,10 @@ def _bsky_verified(profile: dict) -> bool:
 
 
 def _name_matches(name: str, display: str) -> bool:
+    """Every part of the name (3+ letters) must appear: a shared surname is not enough."""
     parts = [p for p in re.findall(r"\w+", name.lower()) if len(p) >= 3]
-    return bool(parts) and parts[-1] in (display or "").lower()
+    hay = (display or "").lower()
+    return bool(parts) and all(p in hay for p in parts)
 
 
 def find_bluesky(name: str, guess: str = "") -> str | None:

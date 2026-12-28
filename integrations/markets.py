@@ -79,21 +79,13 @@ def polymarket(title: str, at: float | None = None) -> list[dict]:
 
 
 def _poly_price_at(token: str, at: float) -> float | None:
-    """Price at a past time. Polymarket retired the clob prices-history address
-    (410 Gone, Dec 2026) in favour of data-api v2; try that first, then the old one."""
-    params = {"market": token, "startTs": int(at - 3 * 86400), "endTs": int(at), "fidelity": 60}
-    last_error = None
-    for base in ("https://data-api.polymarket.com/v2/prices-history",
-                 "https://clob.polymarket.com/prices-history"):
-        try:
-            h = _get(base + "?" + urllib.parse.urlencode(params))
-        except Exception as e:
-            last_error = e
-            continue
-        rows = h.get("history") if isinstance(h, dict) else h
-        hist = [x for x in rows or [] if x.get("t", 0) <= at]
-        return float(hist[-1]["p"]) if hist else None
-    raise RuntimeError(f"Polymarket price history failed: {last_error}")
+    """Price at a past time, from Polymarket's data-api v2 (the clob prices-history
+    address is 410 Gone since Dec 2026)."""
+    h = _get("https://data-api.polymarket.com/v2/prices-history?" + urllib.parse.urlencode(
+        {"token_id": token, "start": int(at - 3 * 86400), "end": int(at), "bucket_seconds": 3600}))
+    rows = h.get("data") if isinstance(h, dict) else h
+    hist = [x for x in rows or [] if float(x.get("timestamp", 0)) <= at and x.get("price") is not None]
+    return float(max(hist, key=lambda x: float(x["timestamp"]))["price"]) if hist else None
 
 
 def manifold(title: str, at: float | None = None) -> list[dict]:
@@ -133,16 +125,51 @@ def _iso(s: str) -> float:
         return 0.0
 
 
-_MARKERS = re.compile(r"\b(20\d\d|week\s*\d+|q[1-4]|jan\w*|feb\w*|mar\w*|apr\w*|may|jun\w*|jul\w*|"
-                      r"aug\w*|sep\w*|oct\w*|nov\w*|dec\w*)\b", re.I)
+_MONTHS = {m: i for i, m in enumerate(["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep",
+                                         "oct", "nov", "dec"], 1)}
+
+
+def _deadlines(text: str) -> list[float]:
+    """Explicit dates in a title as timestamps ("January 1, 2027", "31 December 2026",
+    "before 2027" = Jan 1 2027, "end of 2026" = Dec 31 2026)."""
+    from datetime import datetime, timezone
+    t = text.lower()
+    out = []
+    for mon, day, year in re.findall(r"\b([a-z]{3})[a-z]*\.?\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(20\d\d)", t):
+        if mon in _MONTHS:
+            out.append((int(year), _MONTHS[mon], int(day)))
+    for day, mon, year in re.findall(r"\b(\d{1,2})(?:st|nd|rd|th)?\s+([a-z]{3})[a-z]*\.?,?\s+(20\d\d)", t):
+        if mon in _MONTHS:
+            out.append((int(year), _MONTHS[mon], int(day)))
+    for year in re.findall(r"\b(?:before|by)\s+(20\d\d)\b", t):
+        out.append((int(year), 1, 1))
+    for year in re.findall(r"\b(?:end of|in|during)\s+(20\d\d)\b", t):
+        out.append((int(year), 12, 31))
+    stamps = []
+    for y, m, d in out:
+        try:
+            stamps.append(datetime(y, m, d, tzinfo=timezone.utc).timestamp())
+        except ValueError:
+            pass
+    return stamps
 
 
 def _conflicts(title: str, market_q: str) -> bool:
-    """True when the market names a year, week, quarter or month the question doesn't."""
-    norm = lambda m: re.sub(r"\s+", "", m.lower())[:3] if not m[0].isdigit() and not m.lower().startswith(("week", "q")) else re.sub(r"\s+", "", m.lower())
-    q = {norm(m) for m in _MARKERS.findall(title)}
-    m = {norm(x) for x in _MARKERS.findall(market_q)}
-    return bool(m - q)
+    """True when the market clearly asks about a different date, week or season."""
+    weeks_q = set(re.findall(r"\bweek\s*(\d+)", title.lower()))
+    weeks_m = set(re.findall(r"\bweek\s*(\d+)", market_q.lower()))
+    if weeks_m and weeks_m != weeks_q:
+        return True
+    dq, dm = _deadlines(title), _deadlines(market_q)
+    if dq and dm:
+        return min(abs(a - b) for a in dq for b in dm) > 2 * 86400
+    years_q = set(re.findall(r"\b(20\d\d)\b", title))
+    years_m = set(re.findall(r"\b(20\d\d)\b", market_q))
+    if years_q and years_m:
+        # adjacent years are fine ("before 2027" vs "in 2026"); seasons like 2023 are not
+        q = {int(y) for y in years_q}
+        return any(min(abs(int(y) - x) for x in q) > 1 for y in years_m)
+    return False
 
 
 def market_brief(title: str, at: float | None = None, min_match: float = 0.25) -> str:

@@ -73,6 +73,20 @@ class Plan:
     data_sources: list[str] = field(default_factory=list)  # Ember's guesses at the resolution data page
 
 
+def _log_extra(question, kind: str, used: bool) -> None:
+    """Record which live questions got a market or people block, outside the repo,
+    so tools can later score those questions against the rest."""
+    path = os.path.expanduser("~/AI/pendingresolution-data/live_extras.jsonl")
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "a", encoding="utf-8") as f:
+            f.write(json.dumps({"post_id": getattr(question, "id_of_post", None), "kind": kind, "used": used,
+                                "time": datetime.datetime.now(datetime.timezone.utc).isoformat()}) + "\n")
+    except OSError:
+        pass
+    logger.info(f"desk: {kind} {'added' if used else 'nothing found'} for {getattr(question, 'page_url', '')}")
+
+
 def _load_sources() -> dict:
     with open(SOURCES_FILE) as handle:
         return yaml.safe_load(handle) or {}
@@ -159,6 +173,7 @@ class ResearchDesk:
                 )
                 if people:
                     brief += "\n\n" + people
+                _log_extra(question, "people", bool(people))
             except Exception as error:
                 logger.info(f"desk: people map failed ({str(error)[:120]})")
         if (os.getenv("BOT_MARKETS") or "off") == "on":
@@ -167,6 +182,7 @@ class ResearchDesk:
                 markets = await asyncio.to_thread(market_brief, question.question_text)
                 if markets:
                     brief += "\n\n" + markets
+                _log_extra(question, "markets", bool(markets))
             except Exception as error:
                 logger.info(f"desk: market check failed ({str(error)[:120]})")
         return brief

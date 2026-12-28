@@ -22,6 +22,10 @@ export METACULUS_TOKEN BOT_BACKEND=ember
 # Yes/no calibration (2026-12-27): fitted +0.46 log-odds on 31 resolved questions;
 # we use half, because lessons.md pushes the same way. Re-fit with tools/calibrate.py.
 export BOT_LOGIT_SHIFT="${BOT_LOGIT_SHIFT:-0.23}"
+# Betting markets and the people map (2026-12-28): replays had too few matches to judge,
+# so they run live and get scored as questions resolve (~/AI/pendingresolution-data/live_extras.jsonl).
+# The critic pass stays off: it made the replay worse (-0.43 vs -0.36).
+export BOT_MARKETS="${BOT_MARKETS:-on}" BOT_PEOPLE="${BOT_PEOPLE:-on}"
 
 # 3. Nothing to do? Stop before touching Ember (one small HTTP call).
 if [ "$MODE" = "live" ]; then
