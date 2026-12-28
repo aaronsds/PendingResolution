@@ -9,11 +9,13 @@ drops markets created after that time.
 """
 
 import json
+import logging
 import re
 import time
 import urllib.parse
 import urllib.request
 
+logger = logging.getLogger(__name__)
 UA = {"User-Agent": "forecast-bot/1.0"}
 STOP = {"the", "and", "for", "are", "any", "its", "will", "what", "which", "when", "before", "after", "than", "more", "less", "with", "from",
         "that", "this", "have", "been", "being", "there", "their", "into", "over", "under", "least",
@@ -77,10 +79,21 @@ def polymarket(title: str, at: float | None = None) -> list[dict]:
 
 
 def _poly_price_at(token: str, at: float) -> float | None:
-    h = _get("https://clob.polymarket.com/prices-history?" + urllib.parse.urlencode(
-        {"market": token, "startTs": int(at - 3 * 86400), "endTs": int(at), "fidelity": 60}))
-    hist = [x for x in h.get("history") or [] if x.get("t", 0) <= at]
-    return float(hist[-1]["p"]) if hist else None
+    """Price at a past time. Polymarket retired the clob prices-history address
+    (410 Gone, Dec 2026) in favour of data-api v2; try that first, then the old one."""
+    params = {"market": token, "startTs": int(at - 3 * 86400), "endTs": int(at), "fidelity": 60}
+    last_error = None
+    for base in ("https://data-api.polymarket.com/v2/prices-history",
+                 "https://clob.polymarket.com/prices-history"):
+        try:
+            h = _get(base + "?" + urllib.parse.urlencode(params))
+        except Exception as e:
+            last_error = e
+            continue
+        rows = h.get("history") if isinstance(h, dict) else h
+        hist = [x for x in rows or [] if x.get("t", 0) <= at]
+        return float(hist[-1]["p"]) if hist else None
+    raise RuntimeError(f"Polymarket price history failed: {last_error}")
 
 
 def manifold(title: str, at: float | None = None) -> list[dict]:
@@ -120,15 +133,28 @@ def _iso(s: str) -> float:
         return 0.0
 
 
+_MARKERS = re.compile(r"\b(20\d\d|week\s*\d+|q[1-4]|jan\w*|feb\w*|mar\w*|apr\w*|may|jun\w*|jul\w*|"
+                      r"aug\w*|sep\w*|oct\w*|nov\w*|dec\w*)\b", re.I)
+
+
+def _conflicts(title: str, market_q: str) -> bool:
+    """True when the market names a year, week, quarter or month the question doesn't."""
+    norm = lambda m: re.sub(r"\s+", "", m.lower())[:3] if not m[0].isdigit() and not m.lower().startswith(("week", "q")) else re.sub(r"\s+", "", m.lower())
+    q = {norm(m) for m in _MARKERS.findall(title)}
+    m = {norm(x) for x in _MARKERS.findall(market_q)}
+    return bool(m - q)
+
+
 def market_brief(title: str, at: float | None = None, min_match: float = 0.25) -> str:
     found = []
     for fn in (polymarket, manifold):
         try:
             found += fn(title, at)
             time.sleep(0.5)
-        except Exception:
-            continue  # a market site being down must never cost the forecast
-    found = sorted((m for m in found if m["match"] >= min_match), key=lambda m: -m["match"])[:4]
+        except Exception as e:  # a market site being down must never cost the forecast
+            logger.warning(f"markets: {fn.__name__} lookup failed: {str(e)[:200]}")
+    found = sorted((m for m in found if m["match"] >= min_match and not _conflicts(title, m["question"])),
+                   key=lambda m: -m["match"])[:4]
     if not found:
         return ""
     lines = ["Betting markets (possible matches; check each asks the SAME thing, same deadline and "
