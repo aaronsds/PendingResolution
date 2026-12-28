@@ -19,7 +19,7 @@ TOURNAMENTS = sys.argv[1:] or ["33121", "minibench"]
 
 def unforecasted_open_questions(tournament: str, token: str) -> list[str]:
     params = urllib.parse.urlencode(
-        {"tournaments": tournament, "statuses": "open", "limit": 100}
+        {"tournaments": tournament, "statuses": "open", "limit": 100, "with_cp": "true"}
     )
     request = urllib.request.Request(
         f"{API}/posts/?{params}", headers={"Authorization": f"Token {token}"}
