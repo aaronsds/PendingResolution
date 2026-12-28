@@ -37,16 +37,39 @@ def ember(prompt: str, thinking: bool = True) -> str:
     """Take the live bot's run lock around each call, so Ember never gets two
     requests at once (the live bot skips a turn and retries in 30 minutes)."""
     _wait_for_live_bot()
+    pid_file = os.path.join(LOCK, "pid")
     while True:
         try:
             os.mkdir(LOCK)
+            with open(pid_file, "w") as f:
+                f.write(str(os.getpid()))
             break
         except FileExistsError:
+            _clear_dead_lock(pid_file)
             time.sleep(60)
     try:
         return _ember(prompt, thinking)
     finally:
+        try:
+            os.remove(pid_file)
+        except OSError:
+            pass
         os.rmdir(LOCK)
+
+
+def _clear_dead_lock(pid_file):
+    """Remove a lock whose owner process is gone (a killed run or replay)."""
+    try:
+        pid = int(open(pid_file).read().strip())
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        try:
+            os.remove(pid_file)
+            os.rmdir(LOCK)
+        except OSError:
+            pass
+    except (OSError, ValueError):
+        pass  # no pid file (an older run) or no permission: leave it
 
 
 def _wait_for_live_bot():

@@ -43,8 +43,13 @@ fi
 # One bot run at a time (a manual test and the 30-minute job could overlap).
 LOCK="$HOME/Library/Caches/metaculus-bot.lock"
 find "$LOCK" -maxdepth 0 -mmin +240 -exec rmdir {} \; 2>/dev/null  # stale after a hard kill
+# A lock whose owner (pid file) is gone was left by a killed run or replay: clear it.
+if [ -f "$LOCK/pid" ] && ! kill -0 "$(cat "$LOCK/pid" 2>/dev/null)" 2>/dev/null; then
+  rm -f "$LOCK/pid"; rmdir "$LOCK" 2>/dev/null && say "cleared a lock left by a stopped process"
+fi
 if ! mkdir "$LOCK" 2>/dev/null; then say "another run is still going; skipping"; exit 0; fi
-trap 'rmdir "$LOCK" 2>/dev/null' EXIT
+echo $$ > "$LOCK/pid"
+trap 'rm -f "$LOCK/pid"; rmdir "$LOCK" 2>/dev/null' EXIT
 
 # 5. Forecast. caffeinate -i keeps the Mac from idling to sleep mid-run and
 #    ends with the run (no display assertion, so the screen still locks).
