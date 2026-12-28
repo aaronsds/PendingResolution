@@ -215,4 +215,6 @@ async def people_brief(ask, title: str, details: str, cutoff=None, key: str | No
                 json.dump(record, f, ensure_ascii=False, indent=1)
         except OSError:
             pass
+    if not posts:  # nothing dated and relevant from a verified account: add nothing to the prompt
+        return "", record
     return format_brief(people, accounts, posts), record
