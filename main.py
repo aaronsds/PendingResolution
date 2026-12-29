@@ -377,13 +377,17 @@ class FallTemplateBot2026(ForecastBot):
             {self._create_resolved_question_parsing_message()}
             """
         )
-        binary_prediction: BinaryPrediction = await structure_output(
-            reasoning,
-            BinaryPrediction,
-            model=self.get_llm("parser", "llm"),
-            num_validation_samples=self._structure_output_validation_samples,
-            additional_instructions=parsing_instructions,
-        )
+        stated = critic_mod.parse_probability(reasoning[-2000:])
+        if stated is not None:  # the answer's own final line; no second model call needed
+            binary_prediction = BinaryPrediction(prediction_in_decimal=stated)
+        else:
+            binary_prediction: BinaryPrediction = await structure_output(
+                reasoning,
+                BinaryPrediction,
+                model=self.get_llm("parser", "llm"),
+                num_validation_samples=self._structure_output_validation_samples,
+                additional_instructions=parsing_instructions,
+            )
         # Keep away from 0% and 100%: one confident miss costs more than the
         # sharpness gains (Summer 2026 bot makers recommend 3-97%). BOT_CLIP overrides.
         clip = float(os.getenv("BOT_CLIP") or 0.03)
@@ -897,9 +901,23 @@ class EmberLlm(GeneralLlm):
     ]
     _turn = 0
 
-    def __init__(self, *args, perspectives: bool = False, **kwargs):
+    # Thinking that fills max_tokens leaves no answer. forecasting-tools then hands
+    # the half-finished thinking over as the answer, and the parser pulls a draft
+    # number out of it: 40% of live yes/no forecasts up to 2026-12-28 (84 of 92
+    # cut-offs were posted that way). Instead, a cut-off now goes to `finisher`
+    # (Ember, thinking off) with the notes so far, which writes the final answer.
+    THINK_HINT = "Keep your private reasoning focused (well under 2,000 words), then write the answer."
+
+    def __init__(self, *args, perspectives: bool = False, finisher: "EmberLlm | None" = None, **kwargs):
         super().__init__(*args, **kwargs)
         self.perspectives = perspectives
+        self.finisher = finisher
+
+    def _answer_from_reasoning_content(self, message):  # type: ignore[override]
+        notes = getattr(message, "reasoning_content", None)
+        if self.finisher is not None and isinstance(notes, str) and notes:
+            raise _ThinkingCutOff(notes)
+        return super()._answer_from_reasoning_content(message)
 
     async def _mockable_direct_call_to_model(self, prompt):  # type: ignore[override]
         loop_id = id(asyncio.get_running_loop())
@@ -907,9 +925,26 @@ class EmberLlm(GeneralLlm):
         if self.perspectives and isinstance(prompt, str):
             angle = EmberLlm.PERSPECTIVES[EmberLlm._turn % len(EmberLlm.PERSPECTIVES)]
             EmberLlm._turn += 1
-            prompt = f"{prompt}\n\n{angle}"
-        async with lock:
-            return await super()._mockable_direct_call_to_model(prompt)
+            prompt = f"{prompt}\n\n{angle} {self.THINK_HINT}"
+        try:
+            async with lock:
+                return await super()._mockable_direct_call_to_model(prompt)
+        except _ThinkingCutOff as cut:
+            if not isinstance(prompt, str):
+                raise RuntimeError("thinking ran out of room (non-text prompt)") from None
+            logger.warning(f"Thinking ran out of room ({len(cut.notes)} chars); finishing without thinking")
+            finish = (
+                f"{prompt}\n\nYour working notes so far (they were cut off before you finished):\n"
+                f"{cut.notes[-10000:]}\n\nDo not continue the notes. Using them, write a short rationale "
+                f"and then the final answer in exactly the format requested above."
+            )
+            return await self.finisher._mockable_direct_call_to_model(finish)
+
+
+class _ThinkingCutOff(Exception):
+    def __init__(self, notes: str):
+        super().__init__("thinking ran out of room")
+        self.notes = notes
 
 
 def ember_llms() -> dict[str, str | GeneralLlm]:
@@ -929,9 +964,18 @@ def ember_llms() -> dict[str, str | GeneralLlm]:
     common = dict(base_url=base_url, api_key="local", allowed_tries=2)
     # Thinking on for the forecast itself (better reasoning, ~4x slower);
     # off for the quick reformatting/summarizing jobs.
+    finisher = EmberLlm(
+        model=model,
+        temperature=0.2,
+        timeout=300,
+        max_tokens=3072,
+        extra_body={"chat_template_kwargs": {"enable_thinking": False}},
+        **common,
+    )
     thinker = EmberLlm(
         model=model,
         perspectives=True,
+        finisher=finisher,
         temperature=0.6,
         timeout=900,
         max_tokens=12288,  # thinking is written into the answer, so leave room

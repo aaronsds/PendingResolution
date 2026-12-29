@@ -73,6 +73,37 @@ class Plan:
     data_sources: list[str] = field(default_factory=list)  # Ember's guesses at the resolution data page
 
 
+_STOPWORDS = {"will", "what", "which", "when", "before", "after", "than", "more", "less", "with", "from",
+              "that", "this", "have", "been", "there", "their", "into", "over", "under", "least", "most",
+              "between", "about", "official", "statement", "news", "latest", "report", "data", "release",
+              "2025", "2026", "2027", "january", "february", "march", "april", "june", "july", "august",
+              "september", "october", "november", "december"}
+
+
+def _no_site(query) -> str:
+    return re.sub(r"\s+", " ", re.sub(r"\bsite:\S+", " ", str(query))).strip()[:200]
+
+
+def _terms(text: str) -> set[str]:
+    """Meaningful words (4+ letters) plus character pairs for CJK and other unspaced scripts."""
+    text = re.sub(r"site:\S+", " ", text.lower())
+    words = {w for w in re.findall(r"[^\W\d_]{4,}", text) if w not in _STOPWORDS and w.isascii()}
+    for run in re.findall(r"[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]+", text):
+        words |= {run[i:i + 2] for i in range(len(run) - 1)}
+    # other non-ASCII words (Arabic, Hebrew, Cyrillic, Persian...) of 3+ letters
+    # other scripts (Arabic, Hebrew, Cyrillic, Persian...): letter triples, so
+    # prefixes and endings don't hide a match
+    for w in re.findall(r"[^\W\d_]{3,}", text):
+        if not w.isascii() and not re.match(r"[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]", w):
+            words |= {w[i:i + 3] for i in range(len(w) - 2)}
+    return words
+
+
+def _relevant(query: str, result_text: str) -> bool:
+    q = _terms(query)
+    return not q or bool(q & _terms(result_text))
+
+
 def _log_extra(question, kind: str, used: bool) -> None:
     """Record which live questions got a market or people block, outside the repo,
     so tools can later score those questions against the rest."""
@@ -284,7 +315,9 @@ Use other_countries only for countries central to the question that none of the 
                 if any(str(word).lower() in haystack for word in entry.get("match", [])):
                     (plan.regions if key in regions else plan.topics).append(key)
         plan.key_players = [str(p) for p in data.get("key_players", [])][:6]
-        plan.queries = [str(q)[:200] for q in data.get("queries", [])][:3] or [
+        # The desk adds site: filters itself; one inside Ember's query makes
+        # "site:a site:b ..." that matches nothing (seen 2026-12-28).
+        plan.queries = [_no_site(q) for q in data.get("queries", [])][:3] or [
             question.question_text[:200]
         ]
         for country in data.get("other_countries", []) or []:
@@ -303,7 +336,7 @@ Use other_countries only for countries central to the question that none of the 
         native = data.get("native_queries") or {}
         if isinstance(native, dict):
             plan.native_queries = {
-                str(lang)[:5]: [str(q)[:200] for q in qs][:2]
+                str(lang)[:5]: [_no_site(q) for q in qs][:2]
                 for lang, qs in list(native.items())[:4]
                 if isinstance(qs, list) and str(lang).lower() != "en"
             }
@@ -329,10 +362,19 @@ Use other_countries only for countries central to the question that none of the 
                 return json.load(response).get("results", [])
 
         try:
-            return await asyncio.to_thread(call)
+            results = await asyncio.to_thread(call)
         except Exception as error:
             logger.warning(f"search failed ({query!r}): {error}")
             return []
+        # Yahoo (via SearXNG) began answering automated searches with results for
+        # unrelated queries around 2026-12-26 (LinkedIn profiles, recipes, mittens).
+        # Keep only results that share a meaningful word with the query.
+        kept = [r for r in results if _relevant(query, f"{r.get('title', '')} {r.get('content', '')} {r.get('url', '')}")]
+        logger.info(
+            f"desk: search {query[:120]!r} -> kept {len(kept)}/{len(results)}; "
+            + "; ".join(f"{','.join(r.get('engines') or [r.get('engine', '?')])}:{r.get('url', '')[:90]}" for r in kept[:8])
+        )
+        return kept
 
     # --------------------------------------------------- 2. resolution source
     def _resolution_leads(self, question) -> list[Lead]:
