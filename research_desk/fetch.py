@@ -85,12 +85,16 @@ class _TextExtractor(HTMLParser):
         self.title = ""
         self._skip = 0
         self._in_title = False
+        self._pre = 0
 
     def handle_starttag(self, tag, attrs):
         if tag in self.SKIP:
             self._skip += 1
         elif tag == "title":
             self._in_title = True
+        elif tag == "pre":
+            self._pre += 1
+            self.parts.append("\n")
         elif tag == "tr":
             self.parts.append("\n" + ROW_MARK)
         elif tag in self.BLOCK:
@@ -101,6 +105,8 @@ class _TextExtractor(HTMLParser):
             self._skip -= 1
         elif tag == "title":
             self._in_title = False
+        elif tag == "pre" and self._pre:
+            self._pre -= 1
         elif tag in ("td", "th") and not self._skip:
             self.parts.append(" | ")
 
@@ -108,7 +114,9 @@ class _TextExtractor(HTMLParser):
         if self._in_title:
             self.title += data
         elif not self._skip:
-            self.parts.append(data)
+            # Line breaks in the HTML source are just spacing (they split table rows
+            # apart on GOV.UK); real breaks come from block tags. <pre> keeps its own.
+            self.parts.append(data if self._pre else re.sub(r"\s+", " ", data))
 
 
 def html_to_text(page: str, limit: int = 12_000) -> tuple[str, str]:
