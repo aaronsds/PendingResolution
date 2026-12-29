@@ -481,18 +481,26 @@ Use other_countries only for countries central to the question that none of the 
         for lang, translated in plan.native_queries.items():
             queries += [(q, lang) for q in translated[:1]]
         leads: list[Lead] = []
+        ignored = 0  # domains in a row whose site: search came back with only other sites
         for domain in domains:
+            if ignored >= 2:
+                logger.info("desk: the engines are ignoring site:, skipping the remaining site searches")
+                break
             found = 0
             for query, lang in queries:
                 if found >= per_domain:
                     break
-                for result in await self._search(f"site:{domain} {query}", language=lang):
-                    url = result.get("url", "")
-                    if domain.split("/")[0] in urllib.parse.urlsplit(url).netloc:
-                        leads.append(Lead(tier, url, result.get("content", "")[:300]))
-                        found += 1
-                        if found >= per_domain:
-                            break
+                results = await self._search(f"site:{domain} {query}", language=lang)
+                in_domain = [r for r in results
+                             if urllib.parse.urlsplit(r.get("url", "")).netloc.endswith(domain.split("/")[0])]
+                if results and not in_domain:
+                    break  # this domain's site: search is ignored; don't spend more queries on it
+                for result in in_domain:
+                    leads.append(Lead(tier, result.get("url", ""), result.get("content", "")[:300]))
+                    found += 1
+                    if found >= per_domain:
+                        break
+            ignored = ignored + 1 if found == 0 else 0
         return leads
 
     async def _broad_leads(self, entries, plan: Plan) -> list[Lead]:
@@ -567,7 +575,8 @@ Rules:
 - One bullet per fact, each starting with the date it refers to if the page gives one.
 - Quote official statements briefly and say who said them.
 - Keep the link of a post or document when the text gives one.
-- Note numbers exactly as written.
+- Note numbers exactly as written, including table rows.
+- Also keep the latest values, trends, typical ranges, schedules and release dates for whatever the question measures, even when they are for an earlier period than the one asked about: a forecaster needs the recent history.
 - Do not add anything that is not on the page. If nothing on the page is relevant, reply exactly NONE.
 
 Page title: {title}

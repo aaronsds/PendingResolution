@@ -72,6 +72,9 @@ def get(url: str, accept: str = "text/html,*/*") -> tuple[str, str, str]:
         return response.geturl(), content_type, body.decode(charset, errors="replace")
 
 
+ROW_MARK = "\u2063"  # invisible marker: this line is a table row
+
+
 class _TextExtractor(HTMLParser):
     SKIP = {"script", "style", "noscript", "nav", "footer", "header", "aside", "form", "svg"}
     BLOCK = {"p", "div", "br", "li", "h1", "h2", "h3", "h4", "tr", "section", "article"}
@@ -88,6 +91,8 @@ class _TextExtractor(HTMLParser):
             self._skip += 1
         elif tag == "title":
             self._in_title = True
+        elif tag == "tr":
+            self.parts.append("\n" + ROW_MARK)
         elif tag in self.BLOCK:
             self.parts.append("\n")
 
@@ -96,6 +101,8 @@ class _TextExtractor(HTMLParser):
             self._skip -= 1
         elif tag == "title":
             self._in_title = False
+        elif tag in ("td", "th") and not self._skip:
+            self.parts.append(" | ")
 
     def handle_data(self, data):
         if self._in_title:
@@ -113,8 +120,18 @@ def html_to_text(page: str, limit: int = 12_000) -> tuple[str, str]:
         pass
     text = "".join(parser.parts)
     lines = [re.sub(r"[ \t ]+", " ", line).strip() for line in text.splitlines()]
-    # Keep lines that look like prose or table rows; menus and button labels are short.
-    kept = [line for line in lines if len(line) > 25]
+    # Keep prose, table rows (cells joined with " | ") and short lines with numbers;
+    # drop short menu and button labels. Until 2026-12-28 every line of 25 characters
+    # or less was dropped, which deleted table cells: the GOV.UK small-boats table
+    # (405 arrived, 463 prevented) reached Ember as nothing.
+    kept = []
+    for line in lines:
+        if line.startswith(ROW_MARK):
+            row = " | ".join(c.strip() for c in line[1:].split("|") if c.strip())
+            if row:
+                kept.append(row)
+        elif len(line) > 25 or (re.search(r"\d", line) and len(line) > 2):
+            kept.append(line)
     return parser.title.strip(), "\n".join(kept)[:limit]
 
 
