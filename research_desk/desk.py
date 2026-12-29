@@ -84,24 +84,44 @@ def _no_site(query) -> str:
     return re.sub(r"\s+", " ", re.sub(r"\bsite:\S+", " ", str(query))).strip()[:200]
 
 
-def _terms(text: str) -> set[str]:
-    """Meaningful words (4+ letters) plus character pairs for CJK and other unspaced scripts."""
-    text = re.sub(r"site:\S+", " ", text.lower())
-    words = {w for w in re.findall(r"[^\W\d_]{4,}", text) if w not in _STOPWORDS and w.isascii()}
-    for run in re.findall(r"[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]+", text):
-        words |= {run[i:i + 2] for i in range(len(run) - 1)}
-    # other non-ASCII words (Arabic, Hebrew, Cyrillic, Persian...) of 3+ letters
-    # other scripts (Arabic, Hebrew, Cyrillic, Persian...): letter triples, so
-    # prefixes and endings don't hide a match
-    for w in re.findall(r"[^\W\d_]{3,}", text):
-        if not w.isascii() and not re.match(r"[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]", w):
+_CJK = r"\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af"
+_CJK_COMMON = set("的一是在了不和有大这中人上为们地个用工时要动国以我到他会作来分生对于学下级就年月日")
+
+
+def _stem(word: str) -> str:
+    for suffix in ("ing", "ed", "es", "s"):
+        if len(word) > len(suffix) + 3 and word.endswith(suffix):
+            return word[: -len(suffix)]
+    return word
+
+
+def _terms(text: str, query: bool = False) -> set[str]:
+    """Meaningful words: 4+ letter words (stemmed), acronyms (ECB, CPI, US), single
+    CJK characters (so Simplified and Traditional still share most of them), and
+    letter triples for other scripts (Arabic, Hebrew, Cyrillic...)."""
+    text = re.sub(r"site:\S+", " ", text)
+    lower = text.lower()
+    words = {_stem(w) for w in re.findall(r"[a-z]{4,}", lower) if w not in _STOPWORDS}
+    if query:
+        words |= {w.lower() for w in re.findall(r"\b[A-Z]{2,5}\b", text)}
+    else:
+        words |= set(re.findall(r"\b[a-z]{2,5}\b", lower))
+    words |= {c for c in re.findall(f"[{_CJK}]", text) if c not in _CJK_COMMON}
+    for w in re.findall(r"[^\W\d_]{3,}", lower):
+        if not w.isascii() and not re.match(f"[{_CJK}]", w):
             words |= {w[i:i + 3] for i in range(len(w) - 2)}
     return words
 
 
+def _score(query: str, result_text: str) -> int:
+    q = _terms(query, query=True)
+    if not q:
+        return 1  # nothing to compare on: keep
+    return len(q & _terms(result_text))
+
+
 def _relevant(query: str, result_text: str) -> bool:
-    q = _terms(query)
-    return not q or bool(q & _terms(result_text))
+    return _score(query, result_text) > 0
 
 
 def _log_extra(question, kind: str, used: bool) -> None:
@@ -369,7 +389,10 @@ Use other_countries only for countries central to the question that none of the 
         # Yahoo (via SearXNG) began answering automated searches with results for
         # unrelated queries around 2026-12-26 (LinkedIn profiles, recipes, mittens).
         # Keep only results that share a meaningful word with the query.
-        kept = [r for r in results if _relevant(query, f"{r.get('title', '')} {r.get('content', '')} {r.get('url', '')}")]
+        scored = [(_score(query, f"{r.get('title', '')} {r.get('content', '')} {r.get('url', '')}"), i, r)
+                  for i, r in enumerate(results)]
+        # most query words shared first; engine order breaks ties
+        kept = [r for score, i, r in sorted(scored, key=lambda x: (-x[0], x[1])) if score > 0]
         logger.info(
             f"desk: search {query[:120]!r} -> kept {len(kept)}/{len(results)}; "
             + "; ".join(f"{','.join(r.get('engines') or [r.get('engine', '?')])}:{r.get('url', '')[:90]}" for r in kept[:8])
