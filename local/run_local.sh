@@ -26,6 +26,8 @@ export BOT_LOGIT_SHIFT="${BOT_LOGIT_SHIFT:-0.23}"
 # so they run live and get scored as questions resolve (~/AI/pendingresolution-data/live_extras.jsonl).
 # The critic pass stays off: it made the replay worse (-0.43 vs -0.36).
 export BOT_MARKETS="${BOT_MARKETS:-on}" BOT_PEOPLE="${BOT_PEOPLE:-on}"
+# Telegram/news-feed posts as unverified leads (2027-01-02); also logged to live_extras.jsonl.
+export BOT_SOCIAL="${BOT_SOCIAL:-on}"
 
 # 3. Nothing to do? Stop before touching Ember (one small HTTP call).
 if [ "$MODE" = "live" ]; then

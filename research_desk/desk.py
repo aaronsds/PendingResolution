@@ -227,6 +227,15 @@ class ResearchDesk:
                 _log_extra(question, "people", bool(people))
             except Exception as error:
                 logger.info(f"desk: people map failed ({str(error)[:120]})")
+        if (os.getenv("BOT_SOCIAL") or "off") == "on":
+            try:
+                from research_desk.social import social_brief
+                social = await asyncio.to_thread(social_brief, text)
+                if social:
+                    brief += "\n\n" + social
+                _log_extra(question, "social", bool(social))
+            except Exception as error:
+                logger.info(f"desk: social posts failed ({str(error)[:120]})")
         if (os.getenv("BOT_MARKETS") or "off") == "on":
             try:
                 from integrations.markets import market_brief
